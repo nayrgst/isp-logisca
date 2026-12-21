@@ -3,12 +3,15 @@
 import { signOut } from 'next-auth/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { SyncTimerWidget } from '@/components/hubsoft/SyncTimerWidget';
 
 interface Props {
   userName: string;
   role: string;
   regional: string;
   isSupervisor: boolean;
+  /** Supervisor ou admin: vê a Administração. Sem o valor, vale isSupervisor. */
+  canManage?: boolean;
 }
 
 const NAV_ITEMS = [
@@ -17,9 +20,16 @@ const NAV_ITEMS = [
   { href: '/admin', label: 'Administração', supervisorOnly: true },
 ];
 
-export function DashboardHeader({ userName, role, regional, isSupervisor }: Props) {
+const ROLE_LABELS: Record<string, string> = {
+  ADMIN: 'Admin',
+  SUPERVISOR: 'Supervisor',
+  OPERATIONAL: 'Operacional',
+};
+
+export function DashboardHeader({ userName, role, regional, isSupervisor, canManage }: Props) {
   const pathname = usePathname();
-  const items = NAV_ITEMS.filter((item) => !item.supervisorOnly || isSupervisor);
+  const showManager = canManage ?? isSupervisor;
+  const items = NAV_ITEMS.filter((item) => !item.supervisorOnly || showManager);
 
   return (
     <header className="sticky top-0 z-50 flex h-16 shrink-0 items-center gap-6 border-b border-line bg-canvas/85 px-6 backdrop-blur-md">
@@ -67,10 +77,11 @@ export function DashboardHeader({ userName, role, regional, isSupervisor }: Prop
       </nav>
 
       <div className="ml-auto flex items-center gap-3">
+        <SyncTimerWidget />
         <div className="text-right leading-none">
           <p className="text-sm font-medium text-ink">{userName}</p>
           <p className="mt-1 text-xs text-ink-subtle">
-            {role === 'SUPERVISOR' ? 'Supervisor' : 'Operacional'}
+            {ROLE_LABELS[role] ?? 'Operacional'}
           </p>
         </div>
         <button

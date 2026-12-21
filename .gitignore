@@ -41,3 +41,13 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# raspagem de dados (sessao logada do HubSoft, dados de clientes, venv)
+/raspagem_de_dados/.venv/
+/raspagem_de_dados/sessao_hubsoft/
+/raspagem_de_dados/*.json
+/raspagem_de_dados/*.csv
+/raspagem_de_dados/*.png
+/raspagem_de_dados/.env*
+__pycache__/
+/logs/

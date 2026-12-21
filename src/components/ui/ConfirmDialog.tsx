@@ -67,7 +67,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
               {options.title}
             </h2>
             {options.message && (
-              <p className="mt-2 text-sm leading-relaxed text-ink-muted">{options.message}</p>
+              <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-muted">{options.message}</p>
             )}
             <div className="mt-6 flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => settle(false)} autoFocus>

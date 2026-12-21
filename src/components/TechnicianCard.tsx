@@ -13,7 +13,7 @@ import {
   updateTechnicianSupportCity,
 } from '@/app/actions/technician';
 import type { TechnicianWithCity } from '@/types';
-import { formatTechnicianCode, hasVisibleTechnicianCode } from '@/lib/technician';
+import { formatTechnicianCode, hasVisibleTechnicianCode, shortTechnicianName } from '@/lib/technician';
 import { getSupportRestrictionReason } from '@/lib/support';
 import { ABSENCE_REASONS, getAbsenceLabel } from '@/lib/absence';
 import { OS_VISUALS, type OSVisualKey } from '@/lib/osVisuals';
@@ -22,6 +22,8 @@ import { ChipButton } from '@/components/ui/ChipButton';
 import { GreenAreaPicker } from '@/components/ui/GreenAreaPicker';
 import { useToast } from '@/components/ui/Toast';
 import { OperationCheckbox, OSField } from '@/components/ui/OSField';
+import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
+import { isBottleneck } from '@/lib/hubsoft/stages';
 import { MoveMenu } from '@/components/ui/MoveMenu';
 import { SelectionCheck, SelectionOverlay } from '@/components/ui/SelectionMark';
 import { useBoardActions } from '@/components/BoardActions';
@@ -415,6 +417,10 @@ export function TechnicianCard({
     });
   }
 
+  // Carga do Hubsoft parada (nada em execução nem reservado): destaque sutil.
+  const hasBottleneck =
+    !embedded && !technician.onLeave && Boolean(technician.hubsoft && isBottleneck(technician.hubsoft.counts));
+
   const cardStatusClasses = technician.onLeave
     ? 'border-absent/40 bg-absent/6'
     : embedded
@@ -474,7 +480,7 @@ export function TechnicianCard({
       ref={draggable ? sortable.setNodeRef : undefined}
       style={draggable ? style : undefined}
       className={`group relative select-none rounded-card border px-3 py-2.5 ease-out-quart ${cardStatusClasses} ${
-        isSelected ? 'ring-2 ring-brand' : ''
+        isSelected ? 'ring-2 ring-brand' : hasBottleneck ? 'ring-1 ring-warn/45' : ''
       } ${
         draggable && sortable.isDragging
           ? /* Enquanto arrasta, o transform é do dnd-kit (inline, a cada frame).
@@ -536,8 +542,11 @@ export function TechnicianCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="wrap-break-word text-sm font-semibold leading-5 text-ink">
-                {technician.name}
+              <div
+                className="wrap-break-word text-sm font-semibold leading-5 text-ink"
+                title={technician.name}
+              >
+                {technician.displayName ?? shortTechnicianName(technician.name)}
               </div>
               {isEditingCode ? (
                 <input
@@ -599,10 +608,21 @@ export function TechnicianCard({
             onBlur={(value) => handleBlur(block.key, value)}
             onKeyDown={(event) => handleKeyDown(event, block.key, getLocalValue(block.key))}
             onStep={(delta) => handleStep(block.key, delta)}
+            autoCount={Boolean(technician.hubsoft) && block.key !== 'osInternal'}
             color={block.color}
           />
         ))}
       </div>
+
+      {technician.hubsoft && !embedded && (
+        <HubsoftTechnicianPanel
+          orders={technician.hubsoft.orders}
+          counts={technician.hubsoft.counts}
+          removableFrom={
+            isSupervisor && !readOnly && technician.hubsoftId ? () => [technician.hubsoftId as number] : undefined
+          }
+        />
+      )}
 
       {isSupervisor && isEditingOperations && (
         <div className="mt-2 animate-pop rounded-control border border-line-strong bg-canvas/60 p-2">
@@ -736,7 +756,8 @@ export function TechnicianCard({
             <select
               value={technician.absenceReason ?? ''}
               onChange={(event) => handleAbsenceReasonChange(event.target.value)}
-              disabled={readOnly}
+              disabled={readOnly || !isSupervisor}
+              title={isSupervisor ? undefined : 'Só o supervisor ou o admin altera o motivo'}
               className="min-w-0 flex-1 rounded-control border border-line-strong bg-surface px-2 py-1 text-[11px] text-ink transition-colors hover:border-brand/50 focus:border-brand focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Motivo da ausência"
             >

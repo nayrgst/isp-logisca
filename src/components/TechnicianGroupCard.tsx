@@ -11,8 +11,10 @@ import {
   updateTechnicianGroupSupportCity,
   updateTechnicianPair,
 } from '@/app/actions/technician';
-import { getCellOperations, getOSLoad } from '@/lib/board';
-import { formatTechnicianCode } from '@/lib/technician';
+import { getCellHubsoft, getCellOperations, getOSLoad } from '@/lib/board';
+import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
+import { isBottleneck } from '@/lib/hubsoft/stages';
+import { formatTechnicianCode, shortTechnicianName } from '@/lib/technician';
 import { getSupportRestrictionReason } from '@/lib/support';
 import { ABSENCE_REASONS, getAbsenceLabel } from '@/lib/absence';
 import { OS_VISUALS, type OSVisualKey } from '@/lib/osVisuals';
@@ -113,6 +115,8 @@ export function TechnicianGroupCard({
   const sharedLimit = Math.min(...cell.technicians.map((technician) => technician.osLimit));
   // A dupla atende toda operação que pelo menos um dos membros possui.
   const operations = getCellOperations(cell.technicians);
+  // OS do Hubsoft da dupla: as dos dois, sem repetir OS em comum.
+  const cellHubsoft = getCellHubsoft(cell);
   const totalOS = getOSLoad(
     {
       osField: resolvedOsField,
@@ -366,7 +370,7 @@ export function TechnicianGroupCard({
       style={draggable ? style : undefined}
       className={`group relative rounded-card border border-dashed p-3 ease-out-quart ${
         isAbsent ? 'bg-absent/6' : 'bg-canvas'
-      } ${isSelected ? 'ring-2 ring-brand' : ''} ${
+      } ${isSelected ? 'ring-2 ring-brand' : !isAbsent && isBottleneck(cellHubsoft.counts) ? 'ring-1 ring-warn/45' : ''} ${
         draggable && sortable.isDragging
           ? // Mesmo motivo do card individual: transform aqui é do dnd-kit.
             'border-brand shadow-drag transition-[border-color,box-shadow,opacity] duration-200 will-change-transform'
@@ -457,8 +461,11 @@ export function TechnicianGroupCard({
             className="rounded-control border border-line bg-surface-raised px-2.5 py-2"
           >
             <div className="flex items-start justify-between gap-2">
-              <p className="min-w-0 wrap-break-word text-sm font-semibold leading-5 text-ink">
-                {technician.name}
+              <p
+                className="min-w-0 wrap-break-word text-sm font-semibold leading-5 text-ink"
+                title={technician.name}
+              >
+                {technician.displayName ?? shortTechnicianName(technician.name)}
               </p>
               <Badge tone={technician.type === 'CLT' ? 'clt' : 'ter'}>{technician.type}</Badge>
             </div>
@@ -546,10 +553,29 @@ export function TechnicianGroupCard({
             onBlur={(value) => handleBlur(block.key, value)}
             onKeyDown={(event) => handleKeyDown(event, block.key, getLocalValue(block.key))}
             onStep={(delta) => handleStep(block.key, delta)}
+            autoCount={cellHubsoft.linked && block.key !== 'osInternal'}
             color={block.visual}
           />
         ))}
       </div>
+
+      {cellHubsoft.linked && (
+        <HubsoftTechnicianPanel
+          orders={cellHubsoft.orders}
+          counts={cellHubsoft.counts}
+          removableFrom={
+            isSupervisor && !readOnly
+              ? (order) =>
+                  cell.technicians
+                    .filter(
+                      (technician) =>
+                        technician.hubsoftId && technician.hubsoft?.orders.some((item) => item.id === order.id)
+                    )
+                    .map((technician) => technician.hubsoftId as number)
+              : undefined
+          }
+        />
+      )}
 
       <div className="mt-2 border-t border-line pt-2 text-xs text-ink-subtle">
         <div className="flex items-center gap-2">
@@ -590,7 +616,7 @@ export function TechnicianGroupCard({
             <select
               value={representative.absenceReason ?? ''}
               onChange={(event) => handleAbsenceReasonChange(event.target.value)}
-              disabled={readOnly}
+              disabled={readOnly || !isSupervisor}
               className="min-w-0 flex-1 rounded-control border border-line-strong bg-surface px-2 py-1 text-[11px] text-ink transition-colors hover:border-brand/50 focus:border-brand focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Motivo da ausência da dupla"
             >

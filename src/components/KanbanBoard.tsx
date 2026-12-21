@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useReducer, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useTransition } from 'react';
 import {
   closestCenter,
   DndContext,
@@ -21,42 +21,100 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { DatePicker } from '@/components/ui/DatePicker';
+import { RegionalPicker } from '@/components/ui/RegionalPicker';
 import { persistTechnicianLayout, resetDailyOS } from '@/app/actions/technician';
+import { restoreBoardFromHubsoft } from '@/app/actions/hubsoftLoad';
 import {
   buildTechnicianCells,
   doesCellMatchFilters,
   doesTechnicianMatchFilters,
+  doesTechnicianMatchProfile,
   flattenCellsToTechnicians,
+  withCellHubsoftLoad,
+  withHubsoftView,
+  getTechnicianProfile,
+  type BoardFilters,
   getCellLoad,
   getTechnicianLoad,
+  isIdleHubsoftCell,
 } from '@/lib/board';
 import { isSerraDouradaCityName } from '@/lib/support';
-import { hasVisibleTechnicianCode } from '@/lib/technician';
+import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
 import { getAbsenceLabel, isAbsenceReason } from '@/lib/absence';
 import { formatDateKeyBR, startsWithEveryoneAbsent } from '@/lib/schedule';
 import { useStoredState } from '@/lib/useStoredState';
+import {
+  DEFAULT_REGIONAL_VIEW,
+  parseRegionalSelection,
+  parseUfView,
+  selectionToList,
+  REGIONAL_VIEW_STORAGE_KEY,
+  UF_VIEW_STORAGE_KEY,
+} from '@/lib/regionalView';
+import { compareRegionals, getRegionalUf } from '@/lib/regional';
+import {
+  countOrders,
+  mergeOrders,
+  STATUS_FILTER_OPTIONS,
+  visibleOrders,
+  type StatusFilter,
+} from '@/lib/hubsoft/stages';
+import { ProfileFilterChips } from '@/components/hubsoft/ProfileFilterChips';
+import { HubsoftSummaryBar } from '@/components/hubsoft/HubsoftSummaryBar';
+import {
+  UnassignedOrdersPanel,
+  type UnassignedOrder,
+} from '@/components/hubsoft/UnassignedOrdersPanel';
 import type {
+  AreaFilter,
+  BondFilter,
   CityWithTechnicians,
   DailyScheduleConfig,
-  FilterMode,
-  RegionalView,
   TechnicianCell,
+  UfView,
 } from '@/types';
-import { Regional } from '@prisma/client';
 
 const STORAGE_KEYS = {
-  filterMode: 'isp-logistica:dashboard:filter-mode',
-  regionalView: 'isp-logistica:dashboard:regional-view',
+  area: 'isp-logistica:dashboard:area-filter',
+  bond: 'isp-logistica:dashboard:bond-filter',
+  status: 'isp-logistica:dashboard:status-filter',
+  /** Filtro antigo (Todos/MEI/CLT): lido uma vez para não perder a escolha. */
+  legacyFilterMode: 'isp-logistica:dashboard:filter-mode',
   search: 'isp-logistica:dashboard:search',
+  /** Retiradas, entregas de equipamento, rede neutra e remoção de lacre. */
+  showOptional: 'isp-logistica:dashboard:show-optional-os',
 };
 
 interface Props {
   cities: CityWithTechnicians[];
   isSupervisor: boolean;
+  /** Supervisor ou admin: mexe em Ausente, tira OS da carga, limpa OS. */
+  canManage?: boolean;
+  /** Admin: botão "Restaurar pelo Hubsoft". */
+  isAdmin?: boolean;
   dailySchedule?: DailyScheduleConfig;
+  unassignedOrders?: UnassignedOrder[];
 }
 
-export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule }: Props) {
+const STATUS_VALUES = new Set(STATUS_FILTER_OPTIONS.map((option) => option.value));
+
+function readLegacyBond(): BondFilter {
+  try {
+    const legacy = window.localStorage.getItem(STORAGE_KEYS.legacyFilterMode);
+    return legacy === 'MEI' ? 'TER' : legacy === 'CLT' ? 'CLT' : 'ALL';
+  } catch {
+    return 'ALL';
+  }
+}
+
+export function KanbanBoard({
+  cities: initialCities,
+  isSupervisor,
+  canManage = isSupervisor,
+  isAdmin = false,
+  dailySchedule,
+  unassignedOrders = [],
+}: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -64,21 +122,73 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
     (_: CityWithTechnicians[], nextCities: CityWithTechnicians[]) => nextCities,
     initialCities
   );
-  const [filterMode, setFilterMode] = useStoredState<FilterMode>(
-    STORAGE_KEYS.filterMode,
-    'ALL',
-    (raw) => (raw === 'MEI' || raw === 'CLT' ? raw : 'ALL')
+  const [area, setArea] = useStoredState<AreaFilter>(STORAGE_KEYS.area, 'ALL', (raw) =>
+    raw === 'INFRA' || raw === 'IRR' || raw === 'ANQ' ? raw : 'ALL'
   );
-  const [regionalView, setRegionalView] = useStoredState<RegionalView>(
-    STORAGE_KEYS.regionalView,
-    Regional.DF02,
-    (raw) => (raw === 'ALL' || raw === Regional.DF03 ? raw : Regional.DF02)
+  const [bond, setBond] = useStoredState<BondFilter>(STORAGE_KEYS.bond, 'ALL', (raw) =>
+    raw === 'CLT' || raw === 'TER' ? raw : raw === null ? readLegacyBond() : 'ALL'
   );
+  const [statusFilter, setStatusFilter] = useStoredState<StatusFilter>(STORAGE_KEYS.status, 'ALL', (raw) =>
+    raw && STATUS_VALUES.has(raw as StatusFilter) ? (raw as StatusFilter) : 'ALL'
+  );
+  // Uma ou várias regionais ("DF02,DF03"); "ALL" = todas.
+  const [storedRegionalSelection, setRegionalSelection] = useStoredState<string>(
+    REGIONAL_VIEW_STORAGE_KEY,
+    DEFAULT_REGIONAL_VIEW,
+    parseRegionalSelection
+  );
+  const [ufView, setUfView] = useStoredState<UfView>(UF_VIEW_STORAGE_KEY, 'ALL', parseUfView);
   const [activeCell, setActiveCell] = useState<TechnicianCell | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [isRestoring, setIsRestoring] = useState(false);
   const { showToast } = useToast();
   const askConfirm = useConfirm();
   const [search, setSearch] = useStoredState<string>(STORAGE_KEYS.search, '', (raw) => raw ?? '');
+  const [optionalMode, setOptionalMode] = useStoredState<'show' | 'hide'>(
+    STORAGE_KEYS.showOptional,
+    'hide',
+    (raw) => (raw === 'show' ? 'show' : 'hide')
+  );
+  const showOptional = optionalMode === 'show';
+  const filters: BoardFilters = useMemo(
+    () => ({ area, bond, status: statusFilter, search }),
+    [area, bond, statusFilter, search]
+  );
+
+  // Regionais e UFs existentes no quadro (vêm do banco: Hubsoft + cadastro).
+  const availableRegionals = useMemo(
+    () => Array.from(new Set(initialCities.map((city) => city.regional))).sort(compareRegionals),
+    [initialCities]
+  );
+  const availableUfs = useMemo(
+    () =>
+      Array.from(
+        new Set(availableRegionals.map((regional) => getRegionalUf(regional)).filter((uf): uf is string => Boolean(uf)))
+      ).sort(),
+    [availableRegionals]
+  );
+  // Regionais escolhidas ([] = todas). Salva que não existe mais (ou primeira
+  // visita): cai na primeira regional do quadro.
+  const selectedRegionals = useMemo(() => {
+    if (storedRegionalSelection === 'ALL') return [] as string[];
+    const kept = selectionToList(storedRegionalSelection).filter((regional) =>
+      availableRegionals.includes(regional)
+    );
+    if (kept.length > 0) return kept.sort(compareRegionals);
+    return availableRegionals[0] ? [availableRegionals[0]] : [];
+  }, [availableRegionals, storedRegionalSelection]);
+  const setSelectedRegionals = (list: string[]) =>
+    setRegionalSelection(list.length === 0 ? 'ALL' : list.join(','));
+  const isRegionalShown = useCallback(
+    (regional: string) =>
+      (selectedRegionals.length === 0 || selectedRegionals.includes(regional)) &&
+      (ufView === 'ALL' || getRegionalUf(regional) === ufView),
+    [selectedRegionals, ufView]
+  );
+  const regionalOptions =
+    ufView === 'ALL'
+      ? availableRegionals
+      : availableRegionals.filter((regional) => getRegionalUf(regional) === ufView);
   // Modo seleção: marcar vários cards e mover todos de uma vez (ex.: domingo,
   // puxar o plantão inteiro de Ausente para uma cidade).
   const [isSelecting, setIsSelecting] = useState(false);
@@ -125,13 +235,38 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
     };
   }, [router]);
 
+  // Nome curto no card; primeiro nome repetido na regional/UF da tela ganha o sobrenome.
+  const shortNames = useMemo(
+    () =>
+      buildShortNames(
+        cities
+          .filter(
+            (city) =>
+              isSupervisor ||
+              isRegionalShown(city.regional)
+          )
+          .flatMap((city) => city.technicians.map((technician) => technician.name))
+      ),
+    [cities, isRegionalShown, isSupervisor]
+  );
+
   const cityEntries = useMemo(
     () =>
       cities.map((city) => ({
         city,
-        cells: buildTechnicianCells(city.technicians, city),
+        // FIELD/DELIVERY dos técnicos do Hubsoft vêm das OS do dia (com ou sem
+        // as opcionais, conforme a chave do quadro).
+        cells: buildTechnicianCells(
+          city.technicians.map((technician) =>
+            withHubsoftView(
+              { ...technician, displayName: shortNames.get(technician.name.trim().replace(/\s+/g, ' ')) },
+              showOptional
+            )
+          ),
+          city
+        ).map((cell) => withCellHubsoftLoad(cell, showOptional)),
       })),
-    [cities]
+    [cities, shortNames, showOptional]
   );
 
   const supportCityByRegional = useMemo(
@@ -164,52 +299,116 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
     [cityEntries]
   );
 
-  const visibleCityEntries = useMemo(
-    () =>
-      cityEntries
-        .filter(
-          ({ city }) => isSupervisor || regionalView === 'ALL' || city.regional === regionalView
-        )
-        .map(({ city, cells }) => {
-          const visibleCells = cells.filter((cell) =>
-            doesCellMatchFilters(cell, filterMode, search)
-          );
-          const supportTechnicians = activeTechnicians.filter(
-            (technician) =>
-              technician.supportCityId === city.id &&
-              technician.cityId !== city.id &&
-              doesTechnicianMatchFilters(technician, filterMode, search)
-          );
+  const visibleCityEntries = useMemo(() => {
+    const entries = cityEntries
+      .filter(({ city }) => isSupervisor || isRegionalShown(city.regional))
+      .map(({ city, cells }) => {
+        const visibleCells = cells.filter((cell) => doesCellMatchFilters(cell, filters));
+        const supportTechnicians = activeTechnicians.filter(
+          (technician) =>
+            technician.supportCityId === city.id &&
+            technician.cityId !== city.id &&
+            doesTechnicianMatchFilters(technician, filters)
+        );
+        // Sem OS na carga: sai da coluna da cidade e aparece no card do fim
+        // da regional (o de Ausentes). Só na tela: a lotação não muda.
+        const idleCells = city.isVirtual ? [] : visibleCells.filter(isIdleHubsoftCell);
 
-          return {
-            city,
-            cells: visibleCells,
-            supportTechnicians,
-            supportCity: supportCityByRegional.get(city.regional) ?? null,
-          };
-        })
-        .filter(
-          ({ cells, supportTechnicians }) =>
-            cells.length > 0 || supportTechnicians.length > 0 || !search.trim()
-        ),
+        return {
+          city,
+          cells: city.isVirtual ? visibleCells : visibleCells.filter((cell) => !idleCells.includes(cell)),
+          idleCells: idleCells.map((cell) => ({ cell, cityName: city.name.split(' · ')[0] })),
+          supportTechnicians,
+          supportCity: supportCityByRegional.get(city.regional) ?? null,
+        };
+      });
+
+    // Junta os "sem OS" de cada regional no card de Ausentes dela (último da regional).
+    const idleByRegional = new Map<string, Array<{ cell: TechnicianCell; cityName: string }>>();
+    for (const entry of entries) {
+      if (entry.city.isVirtual || entry.idleCells.length === 0) continue;
+      idleByRegional.set(entry.city.regional, [
+        ...(idleByRegional.get(entry.city.regional) ?? []),
+        ...entry.idleCells,
+      ]);
+    }
+    const noFilters = !search.trim() && area === 'ALL' && bond === 'ALL' && statusFilter === 'ALL';
+
+    return entries
+      .map((entry) => ({
+        ...entry,
+        idleCells: entry.city.isVirtual ? idleByRegional.get(entry.city.regional) ?? [] : [],
+      }))
+      .filter(
+        ({ cells, idleCells, supportTechnicians }) =>
+          cells.length > 0 ||
+          idleCells.length > 0 ||
+          supportTechnicians.length > 0 ||
+          noFilters
+      );
+  },
     [
       activeTechnicians,
+      area,
+      bond,
       cityEntries,
-      filterMode,
+      filters,
       isSupervisor,
-      regionalView,
+      isRegionalShown,
       search,
+      statusFilter,
       supportCityByRegional,
     ]
   );
 
-  const visibleTechnicians = useMemo(
-    () => visibleCityEntries.flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians)),
+  // Contagem de cada chip de perfil, na regional/UF atual (antes do próprio filtro).
+  const profileCounts = useMemo(() => {
+    const scoped = cityEntries
+      .filter(
+        ({ city }) =>
+          isSupervisor ||
+          isRegionalShown(city.regional)
+      )
+      .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians));
+    const counts = { all: scoped.length, infra: 0, irr: 0, anq: 0, clt: 0, ter: 0 };
+    for (const technician of scoped) {
+      const profile = getTechnicianProfile(technician);
+      if (doesTechnicianMatchProfile(technician, 'ALL', bond)) {
+        if (profile.hasInfra) counts.infra++;
+        if (profile.hasIrr) counts.irr++;
+        if (profile.hasAnq) counts.anq++;
+      }
+      if (doesTechnicianMatchProfile(technician, area, 'ALL')) {
+        if (profile.hasClt) counts.clt++;
+        if (profile.hasTer) counts.ter++;
+      }
+    }
+    return counts;
+  }, [area, bond, cityEntries, isRegionalShown, isSupervisor]);
+
+  // Mais de uma regional na tela: uma faixa por regional, uma embaixo da outra.
+  const regionalGroups = useMemo(() => {
+    const byRegional = new Map<string, typeof visibleCityEntries>();
+    for (const entry of visibleCityEntries) {
+      const list = byRegional.get(entry.city.regional) ?? [];
+      list.push(entry);
+      byRegional.set(entry.city.regional, list);
+    }
+    return Array.from(byRegional, ([regional, entries]) => ({ regional, entries })).sort((a, b) =>
+      compareRegionals(a.regional, b.regional)
+    );
+  }, [visibleCityEntries]);
+  const isGrouped = regionalGroups.length > 1;
+
+  // Inclui os "sem OS na carga" (mostrados no card de Ausentes da regional).
+  const visiblePrimaryCells = useMemo(
+    () =>
+      visibleCityEntries.flatMap(({ cells, idleCells }) => [...cells, ...idleCells.map(({ cell }) => cell)]),
     [visibleCityEntries]
   );
-  const visiblePrimaryCells = useMemo(
-    () => visibleCityEntries.flatMap(({ cells }) => cells),
-    [visibleCityEntries]
+  const visibleTechnicians = useMemo(
+    () => visiblePrimaryCells.flatMap((cell) => cell.technicians),
+    [visiblePrimaryCells]
   );
 
   const stats = useMemo(() => {
@@ -222,20 +421,44 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
       totalOS,
       totalTechs: visibleTechnicians.length,
       onLeave: visibleTechnicians.filter((technician) => technician.onLeave).length,
+      hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => technician.hubsoft?.orders))),
+      hasHubsoft: visibleTechnicians.some((technician) => technician.hubsoft),
     };
   }, [visiblePrimaryCells, visibleTechnicians]);
 
   const currentRegionalLabel = useMemo(() => {
     if (isSupervisor) {
-      return visibleCityEntries[0]?.city.regional.replace('DF', '') ?? '02';
+      return visibleCityEntries[0]?.city.regional ?? '';
     }
 
-    if (regionalView === 'ALL') {
-      return '02/03';
+    if (selectedRegionals.length === 0) {
+      return ufView === 'ALL' ? 'TODAS AS REGIONAIS' : ufView;
     }
 
-    return regionalView.replace('DF', '');
-  }, [isSupervisor, regionalView, visibleCityEntries]);
+    return selectedRegionals.join(' · ');
+  }, [isSupervisor, selectedRegionals, ufView, visibleCityEntries]);
+
+  // Fila sem técnico na regional/UF da visão (OS sem técnico só têm UF).
+  const visibleUnassigned = useMemo(() => {
+    const shown = visibleOrders(unassignedOrders, showOptional);
+    if (isSupervisor) return shown;
+    const ufs =
+      selectedRegionals.length > 0
+        ? new Set(selectedRegionals.map((regional) => getRegionalUf(regional)))
+        : ufView !== 'ALL'
+          ? new Set([ufView])
+          : null;
+    return ufs ? shown.filter((order) => ufs.has(order.uf)) : shown;
+  }, [isSupervisor, selectedRegionals, ufView, unassignedOrders, showOptional]);
+
+  // Quantas OS opcionais existem na visão atual (para o rótulo da chave).
+  const optionalCount = useMemo(
+    () =>
+      mergeOrders(visibleTechnicians.map((technician) => technician.hubsoft?.sourceOrders)).filter(
+        (order) => order.category === 'OPTIONAL'
+      ).length,
+    [visibleTechnicians]
+  );
 
   function findContainerId(id: string) {
     if (cities.some((city) => city.id === id)) return id;
@@ -269,7 +492,7 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
           month: '2-digit',
         }).format(new Date());
     const titleLabel =
-      filterMode === 'MEI' ? 'MEI' : filterMode === 'CLT' ? 'CLT' : 'GERAL';
+      [area !== 'ALL' ? area : null, bond !== 'ALL' ? bond : null].filter(Boolean).join(' ') || 'GERAL';
 
     const exportCities = visibleCityEntries.filter(
       ({ cells, supportTechnicians }) => cells.length > 0 || supportTechnicians.length > 0
@@ -388,13 +611,45 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
       try {
         await resetDailyOS(
           dailySchedule?.enabled ? dailySchedule.selectedDate : null,
-          isSupervisor ? undefined : regionalView
+          isSupervisor ? undefined : selectedRegionals.length > 0 ? selectedRegionals : 'ALL'
         );
         showToast('OS do dia limpas.', 'success');
       } catch {
         showToast('Não foi possível limpar as OS. Tente novamente.', 'error');
       }
     });
+  }
+
+  /* Admin: desfaz os ajustes dos supervisores nas regionais da tela e deixa o
+     quadro igual ao Hubsoft. */
+  async function handleRestoreFromHubsoft() {
+    const scopeLabel = selectedRegionals.length > 0 ? selectedRegionals.join(', ') : 'TODAS as regionais';
+    const confirmed = await askConfirm({
+      title: 'Restaurar pelo Hubsoft',
+      message:
+        `Regionais: ${scopeLabel}.\n\n` +
+        'Para os técnicos do Hubsoft, desfaz o que os supervisores mudaram de hoje em diante: ' +
+        'cada um volta para a cidade onde estão as OS dele, sai de Ausente (o motivo é apagado), ' +
+        'duplas e apoios do dia voltam ao cadastro e as OS tiradas da carga voltam para eles. ' +
+        'Técnicos cadastrados só no ISP não mudam. Não dá para desfazer.',
+      confirmLabel: 'Restaurar',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    setIsRestoring(true);
+    try {
+      const result = await restoreBoardFromHubsoft(selectedRegionals);
+      showToast(
+        `Quadro igual ao Hubsoft: ${result.technicians} técnicos conferidos, ${result.relocated} voltaram para a cidade das OS, ${result.removals} OS devolvidas à carga.`,
+        'success'
+      );
+      router.refresh();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Não foi possível restaurar pelo Hubsoft.', 'error');
+    } finally {
+      setIsRestoring(false);
+    }
   }
 
   function handleDragStart(event: DragStartEvent) {
@@ -431,7 +686,24 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
     const movedCell = sourceEntry.cells.find((cell) => cell.id === activeId);
     if (!movedCell) return false;
 
+    // Com "Ambas" no select, as colunas das duas regionais ficam lado a lado e
+    // dá para soltar um card na regional errada. O servidor recusaria e o card
+    // voltaria com um aviso genérico; aqui o motivo fica claro.
+    if (sourceEntry.city.regional !== targetEntry.city.regional) {
+      showToast(
+        `Não dá para mover entre regionais (${sourceEntry.city.regional} → ${targetEntry.city.regional}).`,
+        'error'
+      );
+      return false;
+    }
+
     if (sourceCityId === targetCityId && activeId === overId) return false;
+
+    // Ausente é controle do supervisor/admin (o servidor também recusa).
+    if (!canManage && sourceCityId !== targetCityId && (sourceEntry.city.isVirtual || targetEntry.city.isVirtual)) {
+      showToast('Só o supervisor ou o admin pode colocar ou tirar técnico de Ausente.', 'error');
+      return false;
+    }
 
     const sourceCellsWithoutMoved = sourceEntry.cells.filter((cell) => cell.id !== activeId);
     const targetBaseCells =
@@ -495,11 +767,14 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
 
     const targetEntry = cityEntries.find((entry) => entry.city.id === targetCityId);
     if (!targetEntry) return 0;
+    if (!canManage && targetEntry.city.isVirtual) return 0;
 
     const moving = cityEntries
       .filter(
         (entry) =>
-          entry.city.id !== targetCityId && entry.city.regional === targetEntry.city.regional
+          entry.city.id !== targetCityId &&
+          entry.city.regional === targetEntry.city.regional &&
+          (canManage || !entry.city.isVirtual)
       )
       .flatMap((entry) =>
         entry.cells.filter((cell) => cellIds.has(cell.id)).map((cell) => ({ cell, entry }))
@@ -612,10 +887,10 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
     (total, cell) => total + cell.technicians.length,
     0
   );
-  const selectedRegionals = new Set(selectedCells.map((cell) => cell.regional));
-  const bulkRegional = selectedRegionals.size === 1 ? selectedCells[0].regional : null;
+  const selectedCellRegionals = new Set(selectedCells.map((cell) => cell.regional));
+  const bulkRegional = selectedCellRegionals.size === 1 ? selectedCells[0].regional : null;
   const bulkTargets = bulkRegional
-    ? cities.filter((city) => city.regional === bulkRegional)
+    ? cities.filter((city) => city.regional === bulkRegional && (canManage || !city.isVirtual))
     : [];
 
   function handleBulkMove() {
@@ -662,9 +937,11 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
       const sourceCityId = findContainerId(cellId);
       const source = cities.find((city) => city.id === sourceCityId);
       if (!source) return [];
+      // Operacional não mexe em Ausente: nem tira de lá, nem manda para lá.
+      if (!canManage && source.isVirtual) return [];
 
       return cities
-        .filter((city) => city.regional === source.regional)
+        .filter((city) => city.regional === source.regional && (canManage || !city.isVirtual))
         .map((city) => ({
           id: city.id,
           name: city.name,
@@ -701,44 +978,70 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas px-6 py-3">
-        {/* Segmented control: o indicador desliza entre as opções em vez de o
-            fundo simplesmente aparecer na opção nova. */}
-        <div className="relative flex rounded-control bg-surface p-1">
-          <span
-            aria-hidden
-            className="absolute inset-y-1 w-[calc((100%-0.5rem)/3)] rounded-[0.375rem] bg-brand shadow-card transition-transform duration-200 ease-out-quart"
-            style={{
-              transform: `translateX(${['ALL', 'MEI', 'CLT'].indexOf(filterMode) * 100}%)`,
-            }}
-          />
-          {(['ALL', 'MEI', 'CLT'] as FilterMode[]).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setFilterMode(mode)}
-              aria-pressed={filterMode === mode}
-              className={`relative z-10 w-16 rounded-[0.375rem] py-1.5 text-sm font-medium transition-colors duration-200 ${
-                filterMode === mode ? 'text-white' : 'text-ink-subtle hover:text-ink'
-              }`}
-            >
-              {mode === 'ALL' ? 'Todos' : mode}
-            </button>
-          ))}
-        </div>
         {!isSupervisor && (
-          <div className="ml-2">
+          <div className="flex items-center gap-2">
             <select
-              value={regionalView}
-              onChange={(event) => setRegionalView(event.target.value as RegionalView)}
-              aria-label="Regional"
+              value={ufView}
+              onChange={(event) => {
+                const nextUf = event.target.value as UfView;
+                setUfView(nextUf);
+                // Regional fora da UF escolhida: volta para "todas" daquela UF.
+                if (nextUf !== 'ALL' && selectedRegionals.length > 0) {
+                  setSelectedRegionals(selectedRegionals.filter((regional) => getRegionalUf(regional) === nextUf));
+                }
+              }}
+              aria-label="UF"
               className="rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink transition-colors duration-150 hover:border-brand/50 focus:border-brand focus:outline-none"
             >
-              <option value={Regional.DF02}>DF02</option>
-              <option value={Regional.DF03}>DF03</option>
-              <option value="ALL">Ambas</option>
+              <option value="ALL">Todas UFs</option>
+              {availableUfs.map((uf) => (
+                <option key={uf} value={uf}>
+                  {uf}
+                </option>
+              ))}
             </select>
+            <RegionalPicker
+              options={regionalOptions}
+              selected={selectedRegionals}
+              onChange={setSelectedRegionals}
+            />
           </div>
         )}
+        <ProfileFilterChips
+          area={area}
+          bond={bond}
+          onAreaChange={setArea}
+          onBondChange={setBond}
+          counts={profileCounts}
+        />
+        <button
+          type="button"
+          onClick={() => setOptionalMode(showOptional ? 'hide' : 'show')}
+          aria-pressed={showOptional}
+          title="Retirada de equipamento, entrega de equipamento, retirada compulsória, retirada antecipada, rede neutra e remoção de lacre"
+          className={`whitespace-nowrap rounded-control border px-2.5 py-1.5 text-xs transition-colors duration-150 ${
+            showOptional
+              ? 'border-brand/60 bg-brand/10 text-brand-strong'
+              : 'border-line-strong text-ink-subtle hover:text-ink'
+          }`}
+        >
+          {showOptional ? 'Mostrando' : 'Ocultando'} retiradas/RN
+          <span className="tabular ml-1 opacity-75">{optionalCount}</span>
+        </button>
+        <select
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+          aria-label="Situação das OS"
+          className={`rounded-control border bg-surface px-3 py-1.5 text-sm transition-colors duration-150 hover:border-brand/50 focus:border-brand focus:outline-none ${
+            statusFilter === 'ALL' ? 'border-line-strong text-ink' : 'border-brand/60 text-brand-strong'
+          }`}
+        >
+          {STATUS_FILTER_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
         <div className="relative ml-2 w-full max-w-xs">
           <svg
             aria-hidden
@@ -829,6 +1132,31 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
             </svg>
             Copiar carga
           </Button>
+          {isAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRestoreFromHubsoft}
+              disabled={isRestoring}
+              className="gap-1.5"
+              title="Só admin: desfaz os ajustes dos supervisores e deixa o quadro igual ao Hubsoft"
+            >
+              {isRestoring ? (
+                <Spinner />
+              ) : (
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                  />
+                </svg>
+              )}
+              {isRestoring ? 'Restaurando…' : 'Restaurar pelo Hubsoft'}
+            </Button>
+          )}
+          {canManage && (
           <Button
             variant="danger"
             size="sm"
@@ -846,6 +1174,7 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
             </svg>
             Limpar OS
           </Button>
+          )}
         </div>
       </div>
 
@@ -861,6 +1190,13 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
             <span className="tabular font-semibold">{stats.onLeave}</span> ausentes
           </span>
         )}
+        {stats.hasHubsoft && (
+          <>
+            <span aria-hidden className="h-4 w-px bg-line-strong" />
+            <HubsoftSummaryBar counts={stats.hubsoft} />
+          </>
+        )}
+        <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
         <div className="ml-auto">
           {isPending ? (
             <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">
@@ -878,7 +1214,7 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
         </div>
       </div>
 
-      <div className="flex-1 overflow-x-auto">
+      <div className={`min-h-0 flex-1 ${isGrouped ? 'overflow-y-auto overflow-x-hidden' : 'overflow-x-auto'}`}>
         <BoardActionsContext.Provider value={boardActions}>
           {/* `id` fixo: sem ele o dnd-kit numera os ids de acessibilidade
               com um contador que difere entre servidor e navegador (aviso
@@ -890,21 +1226,66 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
           >
-            <div className="flex h-full gap-4 p-6">
-              {visibleCityEntries.map(({ city, cells, supportTechnicians, supportCity }) => (
-                <CityColumn
-                  key={city.id}
-                  city={city}
-                  cells={cells}
-                  supportCity={supportCity}
-                  supportTechnicians={supportTechnicians}
-                  technicianLoads={technicianLoads}
-                  isSupervisor={isSupervisor}
-                  scheduleDate={dailySchedule?.enabled ? dailySchedule.selectedDate : null}
-                  readOnly={isScheduleReadOnly}
-                />
-              ))}
-            </div>
+            {isGrouped ? (
+              <div className="p-6">
+                {regionalGroups.map(({ regional, entries }, index) => (
+                  <section
+                    key={regional}
+                    aria-label={`Regional ${regional}`}
+                    className={index > 0 ? 'mt-8 border-t border-line-strong pt-6' : ''}
+                  >
+                    <h2 className="mb-3 flex items-baseline gap-3">
+                      <span className="text-xl font-bold tracking-wide text-ink">{regional}</span>
+                      <span className="text-xs text-ink-subtle">
+                        {entries.filter(({ city }) => !city.isVirtual).length} cidades ·{' '}
+                        {entries.reduce(
+                          (total, { cells }) => total + cells.reduce((sum, cell) => sum + cell.technicians.length, 0),
+                          0
+                        )}{' '}
+                        técnicos
+                      </span>
+                    </h2>
+                    {/* Cidades na horizontal, como no quadro de uma regional; as
+                        colunas têm a altura dos cards e a página rola para a
+                        próxima regional. */}
+                    <div className="flex items-start gap-4 overflow-x-auto pb-2">
+                      {entries.map(({ city, cells, idleCells, supportTechnicians, supportCity }) => (
+                        <CityColumn
+                          key={city.id}
+                          city={city}
+                          cells={cells}
+                          idleCells={idleCells}
+                          supportCity={supportCity}
+                          supportTechnicians={supportTechnicians}
+                          technicianLoads={technicianLoads}
+                          isSupervisor={canManage}
+                          scheduleDate={dailySchedule?.enabled ? dailySchedule.selectedDate : null}
+                          readOnly={isScheduleReadOnly}
+                          compact
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <div className="flex h-full gap-4 p-6">
+                {visibleCityEntries.map(({ city, cells, idleCells, supportTechnicians, supportCity }) => (
+                  <CityColumn
+                    key={city.id}
+                    city={city}
+                    cells={cells}
+                    idleCells={idleCells}
+                    supportCity={supportCity}
+                    supportTechnicians={supportTechnicians}
+                    technicianLoads={technicianLoads}
+                    isSupervisor={canManage}
+                    scheduleDate={dailySchedule?.enabled ? dailySchedule.selectedDate : null}
+                    readOnly={isScheduleReadOnly}
+                  />
+                ))}
+              </div>
+            )}
 
             <DragOverlay>
               {activeCell &&
@@ -945,7 +1326,7 @@ export function KanbanBoard({ cities: initialCities, isSupervisor, dailySchedule
             )}
           </span>
 
-          {selectedRegionals.size > 1 ? (
+          {selectedCellRegionals.size > 1 ? (
             <span className="text-xs text-warn">
               Selecione técnicos de uma regional só para mover juntos.
             </span>

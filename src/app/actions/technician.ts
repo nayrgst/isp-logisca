@@ -3,10 +3,18 @@
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { getServerSession } from 'next-auth';
-import { Prisma, Regional, TechnicianType } from '@prisma/client';
+import { Prisma, TechnicianType } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
+import {
+  getRegionalScope,
+  narrowScope,
+  regionalWhere,
+  resolveManagedRegional,
+  type RegionalScope,
+} from '@/lib/access';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { requireSessionUser, requireSupervisor } from '@/lib/session';
+import { isManagerRole, requireSessionUser, requireSupervisor } from '@/lib/session';
 import { getUnplannedDayState, isValidDateKey, shouldUseDailySchedule } from '@/lib/schedule';
 import { createInternalTechnicianCode } from '@/lib/technician';
 import { getSupportRestrictionReason } from '@/lib/support';
@@ -15,13 +23,13 @@ import { isGreenAreaCityName, isGreenAreaValue } from '@/lib/greenAreas';
 import { getCellOperations } from '@/lib/board';
 import type { RegionalView } from '@/types';
 
-function getAccessibleRegionals(user: { role: 'SUPERVISOR' | 'OPERATIONAL'; regional: Regional }) {
-  return user.role === 'SUPERVISOR' ? [user.regional] : [Regional.DF02, Regional.DF03];
+function getAccessibleRegionals(user: { role: string; regional: Regional }): RegionalScope {
+  return getRegionalScope(user);
 }
 
-async function getAccessibleTechnician(technicianId: string, regionals: Regional[]) {
+async function getAccessibleTechnician(technicianId: string, regionals: RegionalScope) {
   const technician = await prisma.technician.findFirst({
-    where: { id: technicianId, regional: { in: regionals } },
+    where: { id: technicianId, ...regionalWhere(regionals) },
   });
 
   if (!technician) {
@@ -352,6 +360,27 @@ async function upsertTechnicianDayPlan(
   });
 }
 
+const MAX_OS_PER_FIELD = 999;
+
+// A Server Action recebe o número direto do cliente: NaN, fração ou valor
+// absurdo virariam erro do Prisma (coluna Int) ou sujeira no quadro.
+function normalizeOSValue(value: unknown) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    throw new Error('Quantidade de OS inválida');
+  }
+  return Math.min(MAX_OS_PER_FIELD, Math.max(0, Math.floor(numeric)));
+}
+
+const OS_FIELDS = ['osField', 'osDelivery', 'osPickup', 'osDoorRelease', 'osInternal'] as const;
+type OSFieldKey = (typeof OS_FIELDS)[number];
+
+function assertOSField(field: unknown): asserts field is OSFieldKey {
+  if (!OS_FIELDS.includes(field as OSFieldKey)) {
+    throw new Error('Tipo de OS inválido');
+  }
+}
+
 function optionalBoolean(value: unknown) {
   return typeof value === 'boolean' ? value : undefined;
 }
@@ -363,7 +392,7 @@ function revalidateTechnicianViews() {
 
 export async function updateTechnicianAbsenceReason(technicianId: string, reason: string | null) {
   const session = await getServerSession(authOptions);
-  const user = requireSessionUser(session);
+  const user = requireSupervisor(session);
   const accessibleRegionals = getAccessibleRegionals(user);
   const technician = await getAccessibleTechnician(technicianId, accessibleRegionals);
 
@@ -386,7 +415,7 @@ export async function updateTechnicianGroupAbsenceReason(
   scheduleDate?: string | null
 ) {
   const session = await getServerSession(authOptions);
-  const user = requireSessionUser(session);
+  const user = requireSupervisor(session);
   const accessibleRegionals = getAccessibleRegionals(user);
   const technician = await getAccessibleTechnician(technicianId, accessibleRegionals);
   const technicians = await getTechnicianGroupMembersForSchedule(technician, scheduleDate);
@@ -460,7 +489,7 @@ export async function persistTechnicianLayout(
   const technicians = await prisma.technician.findMany({
     where: {
       id: { in: technicianIds },
-      regional: { in: accessibleRegionals },
+      ...regionalWhere(accessibleRegionals),
     },
     select: {
       id: true,
@@ -536,7 +565,23 @@ export async function persistTechnicianLayout(
         throw new Error('A movimentação entre regionais não é permitida');
       }
     }
+
+    // Ausência é controle do supervisor: o operacional não coloca nem tira
+    // ninguém de Ausente.
+    if (!isManagerRole(user.role) && (update.cityId === null) !== Boolean(technician.onLeave)) {
+      throw new Error('Só supervisor ou admin pode colocar ou tirar técnico de Ausente');
+    }
   }
+
+  // Quem mudou de lugar (cidade ou Ausente) fica "preso" onde foi colocado: a
+  // sincronização do Hubsoft não realoca e o quadro não o tira dali.
+  const placedIds = uniqueUpdates
+    .filter((update) => {
+      const technician = technicianMap.get(update.id)!;
+      return (technician.cityId ?? null) !== update.cityId || Boolean(technician.onLeave) !== (update.cityId === null);
+    })
+    .map((update) => update.id);
+  const placedSet = new Set(placedIds);
 
   await prisma.$transaction(
     uniqueUpdates.map((update) => {
@@ -568,6 +613,7 @@ export async function persistTechnicianLayout(
               onPickup: false,
               order: Math.max(0, update.order),
             }),
+            pinned: placedSet.has(update.id),
           },
           update: {
             cityId: update.cityId,
@@ -575,6 +621,8 @@ export async function persistTechnicianLayout(
             onPickup: false,
             order: Math.max(0, update.order),
             supportCityId,
+            // Reordenar a coluna não solta quem já estava preso.
+            ...(placedSet.has(update.id) ? { pinned: true } : {}),
           },
         });
       }
@@ -592,6 +640,13 @@ export async function persistTechnicianLayout(
       });
     })
   );
+
+  if (placedIds.length > 0) {
+    await prisma.technician.updateMany({
+      where: { id: { in: placedIds } },
+      data: { placedManuallyAt: new Date() },
+    });
+  }
 
   // Motivo de ausência é global: limpa só para quem estava ausente e foi
   // arrastado para uma cidade. Reordenar uma coluna manda todos os técnicos
@@ -632,10 +687,12 @@ export async function persistTechnicianLayout(
 
 export async function updateTechnicianOS(
   technicianId: string,
-  field: 'osField' | 'osDelivery' | 'osPickup' | 'osDoorRelease' | 'osInternal',
+  field: OSFieldKey,
   value: number,
   scheduleDate?: string | null
 ) {
+  assertOSField(field);
+  const osValue = normalizeOSValue(value);
   const session = await getServerSession(authOptions);
   const user = requireSessionUser(session);
   const accessibleRegionals = getAccessibleRegionals(user);
@@ -665,12 +722,12 @@ export async function updateTechnicianOS(
 
   if (editableScheduleDate && shouldUseDailySchedule(technician.regional, editableScheduleDate)) {
     await upsertTechnicianDayPlan(technician, editableScheduleDate, {
-      [field]: Math.max(0, value),
+      [field]: osValue,
     });
   } else {
     await prisma.technician.update({
       where: { id: technicianId },
-      data: { [field]: Math.max(0, value) },
+      data: { [field]: osValue },
     });
   }
 
@@ -679,10 +736,12 @@ export async function updateTechnicianOS(
 
 export async function updateTechnicianGroupOS(
   technicianId: string,
-  field: 'osField' | 'osDelivery' | 'osPickup' | 'osDoorRelease' | 'osInternal',
+  field: OSFieldKey,
   value: number,
   scheduleDate?: string | null
 ) {
+  assertOSField(field);
+  const osValue = normalizeOSValue(value);
   const session = await getServerSession(authOptions);
   const user = requireSessionUser(session);
   const accessibleRegionals = getAccessibleRegionals(user);
@@ -730,9 +789,9 @@ export async function updateTechnicianGroupOS(
             technicianId: member.id,
             dateKey: editableScheduleDate,
             ...buildDayPlanSeed(member),
-            [field]: Math.max(0, value),
+            [field]: osValue,
           },
-          update: { [field]: Math.max(0, value) },
+          update: { [field]: osValue },
         })
       )
     );
@@ -743,7 +802,7 @@ export async function updateTechnicianGroupOS(
           in: technicians.map((member) => member.id),
         },
       },
-      data: { [field]: Math.max(0, value) },
+      data: { [field]: osValue },
     });
   }
 
@@ -762,9 +821,12 @@ export async function createTechnician(data: {
   canDoorRelease: boolean;
   canInternal: boolean;
   onLeave?: boolean;
+  /** Só o admin escolhe; o supervisor cadastra na regional dele. */
+  regional?: string;
 }) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
+  const managedRegional = resolveManagedRegional(user, data.regional);
   const normalizedName = data.name?.trim();
   const normalizedCode = data.code?.trim();
   const normalizedCityId = data.cityId?.trim() || null;
@@ -780,10 +842,10 @@ export async function createTechnician(data: {
   }
 
   if (finalCityId) {
-    await getRegionalCity(finalCityId, user.regional);
+    await getRegionalCity(finalCityId, managedRegional);
   }
 
-  const order = await getNextTechnicianOrder(user.regional, finalCityId);
+  const order = await getNextTechnicianOrder(managedRegional, finalCityId);
 
   await prisma.technician.create({
     data: {
@@ -800,7 +862,7 @@ export async function createTechnician(data: {
       supportCityId: null,
       onLeave: shouldBeAbsent,
       onPickup: false,
-      regional: user.regional,
+      regional: managedRegional,
       order,
     },
   });
@@ -811,7 +873,7 @@ export async function createTechnician(data: {
 export async function deleteTechnician(technicianId: string) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
-  const technician = await getAccessibleTechnician(technicianId, [user.regional]);
+  const technician = await getAccessibleTechnician(technicianId, getAccessibleRegionals(user));
 
   await prisma.technician.delete({ where: { id: technicianId } });
   await cleanupSharedCell(technician.sharedCellId);
@@ -837,7 +899,7 @@ export async function updateTechnician(
 ) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
-  const technician = await getAccessibleTechnician(technicianId, [user.regional]);
+  const technician = await getAccessibleTechnician(technicianId, getAccessibleRegionals(user));
   const normalizedName = data.name?.trim();
   const normalizedCode = data.code?.trim();
   const normalizedCityId = data.cityId === undefined ? undefined : data.cityId?.trim() || null;
@@ -847,7 +909,7 @@ export async function updateTechnician(
   }
 
   if (normalizedCityId) {
-    await getRegionalCity(normalizedCityId, user.regional);
+    await getRegionalCity(normalizedCityId, technician.regional);
   }
 
   const resolvedOnLeave =
@@ -1162,17 +1224,18 @@ export async function updateTechnicianGroupSupportCity(
   revalidateTechnicianViews();
 }
 
-export async function resetDailyOS(scheduleDate?: string | null, regionalView?: RegionalView) {
+export async function resetDailyOS(
+  scheduleDate?: string | null,
+  regionalView?: RegionalView | RegionalView[]
+) {
   const session = await getServerSession(authOptions);
-  const user = requireSessionUser(session);
-  const accessibleRegionals = getAccessibleRegionals(user).filter(
-    (regional) => !regionalView || regionalView === 'ALL' || regional === regionalView
-  );
+  const user = requireSupervisor(session);
+  const accessibleRegionals = narrowScope(getAccessibleRegionals(user), regionalView);
   const editableScheduleDate = validateEditableScheduleDate(scheduleDate);
 
   if (editableScheduleDate) {
     const scheduledTechnicians = await prisma.technician.findMany({
-      where: { regional: { in: accessibleRegionals } },
+      where: regionalWhere(accessibleRegionals),
     });
 
     const operations: Prisma.PrismaPromise<unknown>[] = [
@@ -1208,7 +1271,7 @@ export async function resetDailyOS(scheduleDate?: string | null, regionalView?: 
     await prisma.$transaction(operations);
   } else {
     await prisma.technician.updateMany({
-      where: { regional: { in: accessibleRegionals } },
+      where: regionalWhere(accessibleRegionals),
       data: { osField: 0, osDelivery: 0, osPickup: 0, osDoorRelease: 0, osInternal: 0 },
     });
   }

@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { ClosureAgent, Regional } from '@prisma/client';
+import { ClosureAgent } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
 import { registerClosure } from '@/app/actions/closure';
 import { AGENT_VALUES, agentLabels, type ClosureCounts } from '@/lib/closure';
 import { formatDateKeyBR } from '@/lib/schedule';
+import { useStoredState } from '@/lib/useStoredState';
+import { DEFAULT_REGIONAL_VIEW, parseRegionalView, REGIONAL_VIEW_STORAGE_KEY } from '@/lib/regionalView';
 import { Button } from '@/components/ui/Button';
 
 type ToolTab = 'CLOSURE' | 'ANTICIPATION' | 'NONCONFORMITY';
@@ -218,6 +221,10 @@ type ClosurePanelProps = {
   monthLabel: string;
   todayDateKey: string;
   defaultRegional: Regional;
+  /** Regionais do banco (vindas do Hubsoft e do cadastro), para os selects. */
+  regionals: Regional[];
+  // Operacional não tem regional própria: a padrão vem do select do quadro.
+  followBoardRegional?: boolean;
 };
 
 export function ClosurePanel({
@@ -225,7 +232,20 @@ export function ClosurePanel({
   monthLabel,
   todayDateKey,
   defaultRegional,
+  followBoardRegional = false,
+  regionals,
 }: ClosurePanelProps) {
+  const [boardRegionalView] = useStoredState(
+    REGIONAL_VIEW_STORAGE_KEY,
+    DEFAULT_REGIONAL_VIEW,
+    parseRegionalView
+  );
+  const initialRegional =
+    followBoardRegional && boardRegionalView !== 'ALL' ? boardRegionalView : defaultRegional;
+  const regionalOptions = Array.from(new Set([...regionals, defaultRegional, initialRegional])).sort(
+    (a, b) => a.localeCompare(b, 'pt-BR')
+  );
+
   const [activeTab, setActiveTab] = useState<ToolTab>('CLOSURE');
 
   const [serviceInfo, setServiceInfo] = useState('');
@@ -237,12 +257,15 @@ export function ClosurePanel({
 
   const [closureDate, setClosureDate] = useState(todayDateKey);
   const [closureAgent, setClosureAgent] = useState<ClosureAgent>(ClosureAgent.RYAN);
-  const [closureRegional, setClosureRegional] = useState<Regional>(defaultRegional);
+  // null = ainda não escolhida aqui: segue a regional padrão.
+  const [closureRegionalChoice, setClosureRegional] = useState<Regional | null>(null);
+  const closureRegional = closureRegionalChoice ?? initialRegional;
   const [registerFeedback, setRegisterFeedback] = useState<Feedback>(null);
   const [agentCounts, setAgentCounts] = useState<ClosureCounts>(initialCounts);
   const [isRegistering, startRegister] = useTransition();
 
-  const [anticipationRegional, setAnticipationRegional] = useState<Regional>(defaultRegional);
+  const [anticipationRegionalChoice, setAnticipationRegional] = useState<Regional | null>(null);
+  const anticipationRegional = anticipationRegionalChoice ?? initialRegional;
   const [anticipationInput, setAnticipationInput] = useState('');
   const [anticipationItems, setAnticipationItems] = useState<
     Array<{ client: string; osNumber: string }>
@@ -250,7 +273,8 @@ export function ClosurePanel({
   const [anticipationFeedback, setAnticipationFeedback] = useState<Feedback>(null);
 
   const [nonconformityServiceInfo, setNonconformityServiceInfo] = useState('');
-  const [nonconformityRegional, setNonconformityRegional] = useState<Regional>(defaultRegional);
+  const [nonconformityRegionalChoice, setNonconformityRegional] = useState<Regional | null>(null);
+  const nonconformityRegional = nonconformityRegionalChoice ?? initialRegional;
   const [nonconformitySector, setNonconformitySector] = useState<SectorKey>('CRM');
   const [nonconformityError, setNonconformityError] = useState('');
   const [nonconformityText, setNonconformityText] = useState('');
@@ -660,8 +684,11 @@ export function ClosurePanel({
                     onChange={(e) => setClosureRegional(e.target.value as Regional)}
                     className="w-full rounded-card border border-line-strong bg-canvas px-4 py-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                   >
-                    <option value={Regional.DF02}>DF02</option>
-                    <option value={Regional.DF03}>DF03</option>
+                    {regionalOptions.map((regional) => (
+                      <option key={regional} value={regional}>
+                        {regional}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -730,8 +757,11 @@ export function ClosurePanel({
                   onChange={(e) => setAnticipationRegional(e.target.value as Regional)}
                   className="w-full rounded-card border border-line-strong bg-canvas px-4 py-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                 >
-                  <option value={Regional.DF02}>DF02</option>
-                  <option value={Regional.DF03}>DF03</option>
+                  {regionalOptions.map((regional) => (
+                    <option key={regional} value={regional}>
+                      {regional}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -904,8 +934,11 @@ export function ClosurePanel({
                     onChange={(e) => setNonconformityRegional(e.target.value as Regional)}
                     className="w-full rounded-card border border-line-strong bg-canvas px-4 py-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand"
                   >
-                    <option value={Regional.DF02}>DF02</option>
-                    <option value={Regional.DF03}>DF03</option>
+                    {regionalOptions.map((regional) => (
+                      <option key={regional} value={regional}>
+                        {regional}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

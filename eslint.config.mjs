@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Coletor Python do Hubsoft: o .venv traz o driver JS do Playwright.
+    "raspagem_de_dados/**",
+    "logs/**",
   ]),
 ]);
 

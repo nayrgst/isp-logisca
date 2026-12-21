@@ -1,4 +1,5 @@
-import type { Regional, TechnicianType } from '@prisma/client';
+import type { TechnicianType } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
 
 function normalizeText(value: string) {
   return value

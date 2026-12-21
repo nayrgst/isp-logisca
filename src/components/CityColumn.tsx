@@ -25,6 +25,11 @@ interface Props {
   technicianLoads?: Map<string, number>;
   scheduleDate?: string | null;
   readOnly?: boolean;
+  /** Quadro com várias regionais: a coluna tem a altura dos cards (até um limite)
+      em vez de ocupar a tela toda. */
+  compact?: boolean;
+  /** Card de Ausentes: técnicos da regional sem nenhuma OS na carga do dia. */
+  idleCells?: Array<{ cell: TechnicianCell; cityName: string }>;
 }
 
 export function CityColumn({
@@ -36,6 +41,8 @@ export function CityColumn({
   technicianLoads,
   scheduleDate = null,
   readOnly = false,
+  compact = false,
+  idleCells = [],
 }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id: city.id });
   const [isPending, startTransition] = useTransition();
@@ -56,6 +63,18 @@ export function CityColumn({
       )
     );
   }, [absentSearch, cells, city.isVirtual]);
+
+  // Técnicos sem OS na carga (só no card de Ausentes), com a mesma busca.
+  const filteredIdleCells = useMemo(() => {
+    const term = absentSearch.trim().toLowerCase();
+    if (!term) return idleCells;
+    return idleCells.filter(({ cell }) =>
+      cell.technicians.some(
+        (technician) =>
+          technician.name.toLowerCase().includes(term) || technician.code.toLowerCase().includes(term)
+      )
+    );
+  }, [absentSearch, idleCells]);
   const visibleTechs = filteredCells.flatMap((cell) => cell.technicians);
 
   const columnTotals = useMemo(() => {
@@ -153,7 +172,7 @@ export function CityColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`flex h-full max-w-[300px] min-w-[280px] shrink-0 flex-col rounded-panel border transition-[border-color,background-color,box-shadow] duration-200 ease-out-quart ${
+      className={`flex ${compact ? 'max-h-[75vh]' : 'h-full'} max-w-[300px] min-w-[280px] shrink-0 flex-col rounded-panel border transition-[border-color,background-color,box-shadow] duration-200 ease-out-quart ${
         isOver
           ? 'border-brand bg-brand/6 shadow-raised'
           : 'border-line bg-surface/60'
@@ -314,6 +333,50 @@ export function CityColumn({
             )}
           </div>
         </SortableContext>
+
+        {city.isVirtual && filteredIdleCells.length > 0 && (
+          <div className="mt-4 border-t border-line-strong pt-3">
+            <div className="mb-2 flex items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-warn">
+                Sem OS na carga
+              </span>
+              <span className="text-[11px] text-ink-subtle">{filteredIdleCells.length}</span>
+              <div className="h-px flex-1 bg-warn/25" />
+            </div>
+            <SortableContext
+              items={filteredIdleCells.map(({ cell }) => cell.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <div className="space-y-2">
+                {filteredIdleCells.map(({ cell, cityName }) => (
+                  <div key={cell.id}>
+                    <p className="mb-1 truncate text-[11px] text-ink-subtle" title={`Lotado em ${cityName}`}>
+                      {cityName}
+                    </p>
+                    {cell.technicians.length > 1 ? (
+                      <TechnicianGroupCard
+                        cell={cell}
+                        isSupervisor={isSupervisor}
+                        scheduleDate={scheduleDate}
+                        readOnly={readOnly}
+                        draggable={!readOnly}
+                      />
+                    ) : (
+                      <TechnicianCard
+                        technician={cell.technicians[0]}
+                        dragId={cell.id}
+                        isSupervisor={isSupervisor}
+                        draggable={!readOnly}
+                        scheduleDate={scheduleDate}
+                        readOnly={readOnly}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </SortableContext>
+          </div>
+        )}
 
         {supportTechnicians.length > 0 && (
           <div className="mt-4 border-t border-support/25 pt-3">

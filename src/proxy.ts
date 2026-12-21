@@ -6,7 +6,7 @@ export default withAuth(
     const token = req.nextauth.token;
     const { pathname } = req.nextUrl;
 
-    if (pathname.startsWith('/admin') && token?.role !== 'SUPERVISOR') {
+    if (pathname.startsWith('/admin') && token?.role !== 'SUPERVISOR' && token?.role !== 'ADMIN') {
       return NextResponse.redirect(new URL('/dashboard', req.url));
     }
 
@@ -18,7 +18,8 @@ export default withAuth(
       signIn: '/login',
     },
     callbacks: {
-      authorized: ({ token }) => !!token,
+      // Token revogado (senha trocada, usuário removido) não tem `role`.
+      authorized: ({ token }) => typeof token?.role === 'string',
     },
   }
 );

@@ -1,13 +1,17 @@
+import { createHash } from 'crypto';
 import { NextAuthOptions } from 'next-auth';
+import type { JWT } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
-import type { Regional, Role } from '@prisma/client';
+import type { Role } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
 
 type AuthUser = {
   id: string;
   role: Role;
   regional: Regional;
+  passwordStamp: string;
 };
 
 function isAuthUser(user: unknown): user is AuthUser {
@@ -16,8 +20,22 @@ function isAuthUser(user: unknown): user is AuthUser {
   return (
     typeof candidate.id === 'string' &&
     typeof candidate.role === 'string' &&
-    typeof candidate.regional === 'string'
+    typeof candidate.regional === 'string' &&
+    typeof candidate.passwordStamp === 'string'
   );
+}
+
+const SESSION_RECHECK_MS = 5 * 60 * 1000;
+
+// Só uma impressão do hash vai no token (que já é criptografado): o bastante
+// para perceber que a senha mudou sem carregar o hash bcrypt para o cookie.
+function hashPassword(passwordHash: string) {
+  return createHash('sha256').update(passwordHash).digest('hex').slice(0, 16);
+}
+
+// Sem `role`/`id` o proxy manda para o login e requireSessionUser recusa.
+function revokeToken(token: JWT): JWT {
+  return { revoked: true, iat: token.iat, exp: token.exp, jti: token.jti };
 }
 
 export const authOptions: NextAuthOptions = {
@@ -52,6 +70,7 @@ export const authOptions: NextAuthOptions = {
           name: user.name,
           role: user.role,
           regional: user.regional,
+          passwordStamp: hashPassword(user.password),
         };
       },
     }),
@@ -62,7 +81,33 @@ export const authOptions: NextAuthOptions = {
         token.role = user.role;
         token.regional = user.regional;
         token.id = user.id;
+        token.passwordStamp = user.passwordStamp;
+        token.checkedAt = Date.now();
+        return token;
       }
+
+      // O JWT vale 30 dias sem consultar o banco. Com um login operacional
+      // compartilhado por várias pessoas, trocar a senha precisa derrubar
+      // quem já estava logado, e usuário apagado não pode seguir entrando.
+      // Por isso o token é conferido com o banco de tempos em tempos.
+      if (typeof token.id !== 'string') return token;
+      const checkedAt = typeof token.checkedAt === 'number' ? token.checkedAt : 0;
+      if (Date.now() - checkedAt < SESSION_RECHECK_MS) return token;
+
+      const current = await prisma.user.findUnique({
+        where: { id: token.id },
+        select: { name: true, email: true, role: true, regional: true, password: true },
+      });
+
+      if (!current || hashPassword(current.password) !== token.passwordStamp) {
+        return revokeToken(token);
+      }
+
+      token.role = current.role;
+      token.regional = current.regional;
+      token.name = current.name;
+      token.email = current.email;
+      token.checkedAt = Date.now();
       return token;
     },
     async session({ session, token }) {

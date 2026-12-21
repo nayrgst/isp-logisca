@@ -1,24 +1,38 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { AdminPanel } from '@/components/AdminPanel';
 import { Footer } from '@/components/Footer';
 import type { TechnicianWithCity } from '@/types';
-import { requireSessionUser } from '@/lib/session';
+import { getPageUser } from '@/lib/pageSession';
 import { getTodayDateKey, getUnplannedDayState } from '@/lib/schedule';
+import { compareRegionals, isValidRegionalCode } from '@/lib/regional';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminPage() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) redirect('/login');
+interface AdminPageProps {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
 
-  const user = requireSessionUser(session);
-  if (user.role !== 'SUPERVISOR') redirect('/dashboard');
+export default async function AdminPage({ searchParams }: AdminPageProps) {
+  const user = await getPageUser();
+  if (user.role !== 'SUPERVISOR' && user.role !== 'ADMIN') redirect('/dashboard');
 
-  const regional = user.regional;
+  // Supervisor administra a regional dele; o admin escolhe qualquer uma.
+  let regional = user.regional;
+  let regionalOptions: string[] | undefined;
+  if (user.role === 'ADMIN') {
+    const [cityRegionals, technicianRegionals] = await Promise.all([
+      prisma.city.findMany({ distinct: ['regional'], select: { regional: true } }),
+      prisma.technician.findMany({ distinct: ['regional'], select: { regional: true } }),
+    ]);
+    regionalOptions = Array.from(
+      new Set([...cityRegionals, ...technicianRegionals].map((item) => item.regional).filter(isValidRegionalCode))
+    ).sort(compareRegionals);
+    const requested = (await searchParams)?.regional;
+    const wanted = Array.isArray(requested) ? requested[0] : requested;
+    regional = wanted && regionalOptions.includes(wanted) ? wanted : regionalOptions[0] ?? user.regional;
+  }
   const todayDateKey = getTodayDateKey();
 
   const [cities, technicians, todayPlans] = await Promise.all([
@@ -54,6 +68,7 @@ export default async function AdminPage() {
         role={user.role}
         regional={regional}
         isSupervisor={true}
+        canManage
       />
       <main className="flex-1 p-6 max-w-6xl mx-auto w-full">
         <AdminPanel
@@ -61,6 +76,7 @@ export default async function AdminPage() {
           technicians={adminTechnicians}
           regional={regional}
           todayDateKey={todayDateKey}
+          regionalOptions={regionalOptions}
         />
       </main>
       <Footer />

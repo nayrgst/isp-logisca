@@ -13,13 +13,9 @@ datasource db {
 }
 
 enum Role {
-  SUPERVISOR
-  OPERATIONAL
-}
-
-enum Regional {
-  DF02
-  DF03
+  ADMIN // todas as regionais e todos os poderes de supervisor
+  SUPERVISOR // só a regional dele
+  OPERATIONAL // vê todas as regionais; não mexe em ausência nem na carga
 }
 
 enum TechnicianType {
@@ -41,7 +37,9 @@ model User {
   password  String
   name      String
   role      Role
-  regional  Regional
+  // Código da regional (DF01, GO02, MT03...). Era um enum só com DF02/DF03;
+  // virou texto para aceitar qualquer regional que venha do Hubsoft.
+  regional  String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -51,7 +49,9 @@ model User {
 model City {
   id                 String       @id @default(cuid())
   name               String
-  regional           Regional
+  regional           String
+  uf                 String? // DF, GO, MT... (cidades criadas pelo Hubsoft)
+  source             String       @default("MANUAL") // MANUAL | HUBSOFT
   order              Int          @default(0)
   technicians        Technician[] @relation("PrimaryCity")
   supportTechnicians Technician[] @relation("SupportCity")
@@ -82,13 +82,25 @@ model Technician {
   absenceReason  String? // motivo da ausência (FERIAS, FOLGA, ATESTADO, ...)
   areas          String[] @default([]) // sub-áreas da Área Verde (DF02)
   onPickup       Boolean        @default(false) // Compatibilidade com status antigo
-  regional       Regional
+  regional       String
+  // Vínculo com o Hubsoft (usuário técnico). Nulo em técnico só manual.
+  hubsoftId      Int?           @unique
+  hubsoftName    String? // nome completo no Hubsoft, ex.: "DF03-IRR-CLT - Fulano"
+  hubsoftSeenAt  DateTime? // última sincronização em que apareceu no JSON
+  hasInfra       Boolean        @default(false) // INF / INFRA no nome
+  hasIrr         Boolean        @default(false) // IRR no nome
+  hasClt         Boolean        @default(false) // CLT no nome
+  hasTer         Boolean        @default(false) // TER no nome
+  source         String         @default("MANUAL") // MANUAL | HUBSOFT
   cityId         String?
   city           City?          @relation("PrimaryCity", fields: [cityId], references: [id])
   supportCityId  String?
   supportCity    City?          @relation("SupportCity", fields: [supportCityId], references: [id])
   order          Int            @default(0)
   sharedCellId   String?
+  // Lotação definida à mão (arrastar / Mover / seleção). A sincronização do
+  // Hubsoft não realoca técnico com essa marca.
+  placedManuallyAt DateTime?
   dayPlans       TechnicianDayPlan[]
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -114,6 +126,9 @@ model TechnicianDayPlan {
   onPickup      Boolean    @default(false)
   order         Int        @default(0)
   sharedCellId  String?
+  // Lugar escolhido à mão neste dia: o quadro não tira o técnico daqui (nem
+  // para "Sem OS na carga") quando o Hubsoft atualiza.
+  pinned        Boolean    @default(false)
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
@@ -125,7 +140,7 @@ model TechnicianDayPlan {
 model ClosureRecord {
   id          String       @id @default(cuid())
   agent       ClosureAgent
-  regional    Regional
+  regional    String
   closureDate String // dateKey "YYYY-MM-DD" (data do encerramento)
   clientCode  String?
   clientName  String?
@@ -134,4 +149,100 @@ model ClosureRecord {
 
   @@index([closureDate])
   @@map("closure_records")
+}
+
+// Situação de uma OS do Hubsoft no ISP. A ordem de precedência (execução >
+// reserva > não executada) está em src/lib/hubsoft/parse.ts.
+enum HubsoftStage {
+  EM_EXECUCAO
+  RESERVADA
+  NAO_EXECUTADA
+  REAGENDADA
+  FINALIZADA
+}
+
+// Uma OS vinda do Hubsoft (ordens_servico_hubsoft.json), sincronizada a cada
+// atualização do coletor. Técnicos ligados pelo id do usuário no Hubsoft.
+model HubsoftOrder {
+  id                    Int          @id // id_ordem_servico
+  number                String // numero_ordem_servico
+  status                String // pendente | aguardando_agendamento | finalizado
+  stage                 HubsoftStage
+  destination           String? // cliente_servico | pop
+  typeDescription       String?
+  // Técnicos atuais no Hubsoft e o último conjunto conhecido. O Hubsoft limpa
+  // `tecnicos` quando a OS volta para aguardando agendamento: o reagendamento
+  // continua contando para quem estava com ela.
+  technicianHubsoftIds  Int[]        @default([])
+  lastTechnicianIds     Int[]        @default([])
+  assignedHubsoftIds    Int[]        @default([]) // atuais, ou os últimos se não houver atuais
+  regional              String? // regional do técnico responsável
+  uf                    String?
+  cityName              String? // cidade/coluna operacional (bairro no DF)
+  district              String?
+  address               String? // endereço limpo para o card
+  reference             String?
+  latitude              Float?
+  longitude             Float?
+  clientCode            String?
+  clientName            String?
+  shift                 String? // Manhã, Tarde...
+  scheduledAt           DateTime?
+  scheduledDateKey      String? // YYYY-MM-DD do início programado
+  startedAt             DateTime?
+  finishedAt            DateTime?
+  finishedDateKey       String?
+  closureReason         String?
+  closureDescription    String?
+  contentHash           String
+  firstSeenAt           DateTime     @default(now())
+  lastSeenAt            DateTime     @default(now())
+  stageChangedAt        DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@index([status])
+  @@index([scheduledDateKey])
+  @@index([finishedDateKey])
+  @@map("hubsoft_orders")
+}
+
+// Estado da sincronização (uma linha só, id "hubsoft"). Fica no banco para o
+// cronômetro funcionar em qualquer instância do ISP, inclusive na Vercel, que
+// não enxerga o arquivo do coletor.
+model HubsoftSyncState {
+  id               String    @id @default("hubsoft")
+  fileMtime        DateTime?
+  fileHash         String?
+  lastUpdatedAt    DateTime? // última coleta válida do Python
+  nextUpdateAt     DateTime? // próxima coleta prevista
+  collectStartedAt DateTime?
+  isCollecting     Boolean   @default(false)
+  collectorSuccess Boolean   @default(true)
+  collectorError   String?
+  intervalSeconds  Int       @default(600)
+  lastSyncedDbAt   DateTime? // quando o ISP terminou de gravar o JSON no banco
+  lastSyncMs       Int?
+  totalOs          Int       @default(0)
+  totalRegionais   Int       @default(0)
+  totalTechnicians Int       @default(0)
+  lastError        String? // erro do lado do ISP (leitura/sincronização)
+  updatedAt        DateTime  @updatedAt
+
+  @@map("hubsoft_sync_state")
+}
+
+/* OS que o supervisor tirou da carga de um técnico (ex.: técnico faltou).
+   Fica valendo mesmo que o Hubsoft continue mandando a OS para ele, até
+   alguém devolver. Chave pelo id da OS e do técnico no Hubsoft. */
+model HubsoftLoadRemoval {
+  id                  String   @id @default(cuid())
+  orderId             Int // HubsoftOrder.id (id_ordem_servico)
+  technicianHubsoftId Int
+  removedById         String
+  removedByName       String
+  createdAt           DateTime @default(now())
+
+  @@unique([orderId, technicianHubsoftId])
+  @@index([technicianHubsoftId])
+  @@map("hubsoft_load_removals")
 }

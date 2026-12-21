@@ -18,6 +18,8 @@ interface OSFieldProps {
   onKeyDown: (event: React.KeyboardEvent) => void;
   onStep: (delta: number) => void;
   color: OSVisualKey;
+  /** Valor contado pelas OS do Hubsoft: sem − / + e sem digitar. */
+  autoCount?: boolean;
 }
 
 export function OSField({
@@ -32,6 +34,7 @@ export function OSField({
   onKeyDown,
   onStep,
   color,
+  autoCount = false,
 }: OSFieldProps) {
   const visual = OS_VISUALS[color];
 
@@ -45,7 +48,22 @@ export function OSField({
           {label}
         </span>
       </div>
-      {isEditing ? (
+      {autoCount ? (
+        <div
+          className="flex items-center justify-between gap-1"
+          title="Contado automaticamente pelas OS do Hubsoft do dia"
+        >
+          <span className={`tabular text-lg font-bold ${visual.text}`}>
+            <span key={value} className="inline-block animate-bump">
+              {value}
+            </span>
+            <span className="ml-1 hidden text-xs font-normal text-ink-subtle @min-[8.5rem]:inline">OS</span>
+          </span>
+          <span className="rounded border border-line px-1 text-[9px] uppercase tracking-wider text-ink-subtle">
+            auto
+          </span>
+        </div>
+      ) : isEditing ? (
         <input
           ref={inputRef}
           type="number"

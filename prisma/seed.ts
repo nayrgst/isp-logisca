@@ -1,4 +1,4 @@
-import { PrismaClient, Role, Regional, TechnicianType } from '@prisma/client';
+import { PrismaClient, Role, TechnicianType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -21,28 +21,24 @@ async function main() {
         password: hashedPassword,
         name: 'Supervisor DF02',
         role: Role.SUPERVISOR,
-        regional: Regional.DF02,
+        regional: 'DF02',
       },
       {
         email: 'supervisor.df03@isp.com',
         password: hashedPassword,
         name: 'Supervisor DF03',
         role: Role.SUPERVISOR,
-        regional: Regional.DF03,
+        regional: 'DF03',
       },
+      // Um login operacional só, compartilhado pela equipe: ele vê DF02 e DF03
+      // e troca a regional no select do quadro. A coluna `regional` é
+      // obrigatória no banco, mas não restringe nada para o operacional.
       {
-        email: 'operacional.df02@isp.com',
+        email: 'operacional@isp.com',
         password: hashedPassword,
-        name: 'Operacional DF02',
+        name: 'Operacional',
         role: Role.OPERATIONAL,
-        regional: Regional.DF02,
-      },
-      {
-        email: 'operacional.df03@isp.com',
-        password: hashedPassword,
-        name: 'Operacional DF03',
-        role: Role.OPERATIONAL,
-        regional: Regional.DF03,
+        regional: 'DF03',
       },
     ],
   });
@@ -50,22 +46,22 @@ async function main() {
   // Criar cidades para DF02
   await prisma.city.createMany({
     data: [
-      { name: 'Brasília', regional: Regional.DF02, order: 0 },
-      { name: 'Taguatinga', regional: Regional.DF02, order: 1 },
-      { name: 'Ceilândia', regional: Regional.DF02, order: 2 },
-      { name: 'Samambaia', regional: Regional.DF02, order: 3 },
-      { name: 'Águas Claras', regional: Regional.DF02, order: 4 },
+      { name: 'Brasília', regional: 'DF02', order: 0 },
+      { name: 'Taguatinga', regional: 'DF02', order: 1 },
+      { name: 'Ceilândia', regional: 'DF02', order: 2 },
+      { name: 'Samambaia', regional: 'DF02', order: 3 },
+      { name: 'Águas Claras', regional: 'DF02', order: 4 },
     ],
   });
 
   // Criar cidades para DF03
   await prisma.city.createMany({
     data: [
-      { name: 'Gama', regional: Regional.DF03, order: 0 },
-      { name: 'Santa Maria', regional: Regional.DF03, order: 1 },
-      { name: 'Recanto das Emas', regional: Regional.DF03, order: 2 },
-      { name: 'Riacho Fundo', regional: Regional.DF03, order: 3 },
-      { name: 'Núcleo Bandeirante', regional: Regional.DF03, order: 4 },
+      { name: 'Gama', regional: 'DF03', order: 0 },
+      { name: 'Santa Maria', regional: 'DF03', order: 1 },
+      { name: 'Recanto das Emas', regional: 'DF03', order: 2 },
+      { name: 'Riacho Fundo', regional: 'DF03', order: 3 },
+      { name: 'Núcleo Bandeirante', regional: 'DF03', order: 4 },
     ],
   });
 
@@ -83,7 +79,7 @@ async function main() {
         code: '501',
         name: 'Carlos Silva',
         type: TechnicianType.CLT,
-        regional: Regional.DF02,
+        regional: 'DF02',
         cityId: brasilia?.id,
         osLimit: 12,
       },
@@ -91,7 +87,7 @@ async function main() {
         code: '502',
         name: 'Ana Souza',
         type: TechnicianType.CLT,
-        regional: Regional.DF02,
+        regional: 'DF02',
         cityId: brasilia?.id,
         osLimit: 10,
       },
@@ -99,7 +95,7 @@ async function main() {
         code: '503',
         name: 'Pedro Lima',
         type: TechnicianType.TER,
-        regional: Regional.DF02,
+        regional: 'DF02',
         cityId: taguatinga?.id,
         osLimit: 8,
       },
@@ -107,7 +103,7 @@ async function main() {
         code: '504',
         name: 'Lucas Alves',
         type: TechnicianType.CLT,
-        regional: Regional.DF02,
+        regional: 'DF02',
         cityId: taguatinga?.id,
         osLimit: 10,
       },
@@ -115,7 +111,7 @@ async function main() {
         code: '505',
         name: 'Maria Ferreira',
         type: TechnicianType.TER,
-        regional: Regional.DF02,
+        regional: 'DF02',
         cityId: ceilandia?.id,
         osLimit: 8,
       },
@@ -129,7 +125,7 @@ async function main() {
         code: '601',
         name: 'João Oliveira',
         type: TechnicianType.CLT,
-        regional: Regional.DF03,
+        regional: 'DF03',
         cityId: gama?.id,
         osLimit: 12,
       },
@@ -137,7 +133,7 @@ async function main() {
         code: '602',
         name: 'Fernanda Costa',
         type: TechnicianType.TER,
-        regional: Regional.DF03,
+        regional: 'DF03',
         cityId: santaMaria?.id,
         osLimit: 8,
       },
@@ -148,8 +144,7 @@ async function main() {
   console.log('\n📋 Usuários criados:');
   console.log('  supervisor.df02@isp.com / admin123 (Supervisor DF02)');
   console.log('  supervisor.df03@isp.com / admin123 (Supervisor DF03)');
-  console.log('  operacional.df02@isp.com / admin123 (Operacional DF02)');
-  console.log('  operacional.df03@isp.com / admin123 (Operacional DF03)');
+  console.log('  operacional@isp.com / admin123 (Operacional: DF02 e DF03)');
 }
 
 main()

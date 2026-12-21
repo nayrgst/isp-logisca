@@ -1,4 +1,6 @@
-import type { Role, Regional, TechnicianType } from '@prisma/client';
+import type { Role, TechnicianType } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
+import type { HubsoftCounts, HubsoftOrderView } from '@/lib/hubsoft/stages';
 
 export type { Role, Regional, TechnicianType };
 
@@ -27,6 +29,18 @@ export interface TechnicianWithCity {
   supportCityId: string | null;
   order: number;
   sharedCellId: string | null;
+  hubsoftId?: number | null;
+  hubsoftName?: string | null;
+  /** Nome curto exibido no card (calculado no quadro). */
+  displayName?: string;
+  /** Colocado à mão neste dia: fica onde está mesmo sem OS na carga. */
+  pinned?: boolean;
+  hasInfra?: boolean;
+  hasIrr?: boolean;
+  hasClt?: boolean;
+  hasTer?: boolean;
+  /** OS do Hubsoft deste técnico no dia do quadro (null = técnico sem vínculo). */
+  hubsoft?: TechnicianHubsoft | null;
   city: {
     id: string;
     name: string;
@@ -49,7 +63,19 @@ export interface CityWithTechnicians {
 }
 
 export type FilterMode = 'ALL' | 'MEI' | 'CLT';
+
+export interface TechnicianHubsoft {
+  orders: HubsoftOrderView[];
+  counts: HubsoftCounts;
+  /** Todas as OS do dia, antes de esconder as opcionais (preenchido no quadro). */
+  sourceOrders?: HubsoftOrderView[];
+}
+
+/** Área (INFRA/IRR/ANQ) e vínculo (CLT/TER) lidos do nome do técnico no Hubsoft. */
+export type AreaFilter = 'ALL' | 'INFRA' | 'IRR' | 'ANQ';
+export type BondFilter = 'ALL' | 'CLT' | 'TER';
 export type RegionalView = 'ALL' | Regional;
+export type UfView = 'ALL' | string;
 
 export interface TechnicianCell {
   id: string;

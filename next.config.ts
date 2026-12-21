@@ -8,6 +8,14 @@ const nextConfig = {
   turbopack: {
     root: __dirname,
   },
+  // O motor de sincronização lê o JSON do coletor por caminho dinâmico, o que
+  // faz o tracing considerar o projeto inteiro. A pasta do coletor (50 MB de
+  // OS, cookies da sessão do Hubsoft, venv) nunca pode ir para o pacote do
+  // servidor: o arquivo é lido do disco da máquina do coletor em tempo de execução.
+  outputFileTracingExcludes: {
+    '/*': ['./raspagem_de_dados/**/*'],
+    'next-server': ['./raspagem_de_dados/**/*'],
+  },
 };
 
 module.exports = nextConfig;

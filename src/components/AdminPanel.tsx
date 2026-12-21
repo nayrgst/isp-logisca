@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   createTechnician,
   deleteTechnician,
@@ -10,7 +11,8 @@ import {
 } from '@/app/actions/technician';
 import { createCity, deleteCity, updateCity } from '@/app/actions/city';
 import type { TechnicianWithCity } from '@/types';
-import { TechnicianType, Regional } from '@prisma/client';
+import { TechnicianType } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
 import { formatTechnicianCode, hasVisibleTechnicianCode } from '@/lib/technician';
 import { formatDateKeyBR } from '@/lib/schedule';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -28,6 +30,8 @@ interface Props {
   technicians: TechnicianWithCity[];
   regional: Regional;
   todayDateKey: string;
+  /** Admin: regionais que dá para administrar (troca pelo select). */
+  regionalOptions?: string[];
 }
 
 type Tab = 'technicians' | 'cities';
@@ -56,7 +60,8 @@ function findPartner(technician: TechnicianWithCity, technicians: TechnicianWith
   );
 }
 
-export function AdminPanel({ cities, technicians, regional, todayDateKey }: Props) {
+export function AdminPanel({ cities, technicians, regional, todayDateKey, regionalOptions }: Props) {
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>('technicians');
   const [showAddTech, setShowAddTech] = useState(false);
   const [showAddCity, setShowAddCity] = useState(false);
@@ -181,6 +186,7 @@ export function AdminPanel({ cities, technicians, regional, todayDateKey }: Prop
           code: techForm.code.trim() || undefined,
           name: techForm.name.trim(),
           cityId: techForm.cityId || undefined,
+          regional,
         });
         setTechForm({
           code: '',
@@ -208,7 +214,7 @@ export function AdminPanel({ cities, technicians, regional, todayDateKey }: Prop
     if (!cityName.trim()) return notify('Informe o nome da cidade', true);
     startTransition(async () => {
       try {
-        await createCity(cityName.trim());
+        await createCity(cityName.trim(), regional);
         setCityName('');
         setShowAddCity(false);
         notify('Cidade adicionada!');
@@ -266,7 +272,7 @@ export function AdminPanel({ cities, technicians, regional, todayDateKey }: Prop
       try {
         // Com a data: o quadro mostra o plano do dia, então zerar sem data
         // mexia só no cadastro e o dashboard continuava com as OS.
-        await resetDailyOS(todayDateKey);
+        await resetDailyOS(todayDateKey, regional);
         notify('OS zeradas com sucesso!');
       } catch (error: unknown) {
         notify(getErrorMessage(error), true);
@@ -390,7 +396,25 @@ export function AdminPanel({ cities, technicians, regional, todayDateKey }: Prop
       <div className="flex items-center justify-between mb-6">
         <div>
           <h2 className="text-2xl font-bold text-ink">Administração</h2>
-          <p className="text-ink-subtle text-sm mt-1">Regional {regional}</p>
+          {regionalOptions && regionalOptions.length > 1 ? (
+            <label className="mt-1 flex items-center gap-2 text-sm text-ink-subtle">
+              Regional
+              <select
+                value={regional}
+                onChange={(event) => router.push(`/admin?regional=${encodeURIComponent(event.target.value)}`)}
+                className="rounded-control border border-line-strong bg-surface px-2 py-1 text-sm text-ink focus:border-brand focus:outline-none"
+                aria-label="Regional da administração"
+              >
+                {regionalOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="text-ink-subtle text-sm mt-1">Regional {regional}</p>
+          )}
         </div>
         <button
           type="button"

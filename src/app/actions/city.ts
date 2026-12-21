@@ -4,12 +4,15 @@ import { revalidatePath } from 'next/cache';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { Regional } from '@prisma/client';
+import type { Regional } from '@/lib/regional';
 import { requireSupervisor } from '@/lib/session';
+import { getRegionalScope, regionalWhere, resolveManagedRegional } from '@/lib/access';
 
-async function getRegionalCity(cityId: string, regional: Regional) {
+/* Cidade que o usuário pode editar: a da regional do supervisor; o admin,
+   qualquer uma. */
+async function getRegionalCity(cityId: string, user: { role: string; regional: Regional }) {
   const city = await prisma.city.findFirst({
-    where: { id: cityId, regional },
+    where: { id: cityId, ...regionalWhere(getRegionalScope(user)) },
   });
 
   if (!city) {
@@ -19,11 +22,11 @@ async function getRegionalCity(cityId: string, regional: Regional) {
   return city;
 }
 
-export async function createCity(name: string) {
+export async function createCity(name: string, requestedRegional?: string) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
 
-  const regional = user.regional;
+  const regional = resolveManagedRegional(user, requestedRegional);
   const normalizedName = name.trim();
 
   if (!normalizedName) {
@@ -49,7 +52,7 @@ export async function updateCity(cityId: string, name: string) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
 
-  const city = await getRegionalCity(cityId, user.regional);
+  const city = await getRegionalCity(cityId, user);
   const normalizedName = name.trim();
 
   if (!normalizedName) {
@@ -57,7 +60,7 @@ export async function updateCity(cityId: string, name: string) {
   }
 
   const existing = await prisma.city.findUnique({
-    where: { name_regional: { name: normalizedName, regional: user.regional } },
+    where: { name_regional: { name: normalizedName, regional: city.regional } },
   });
 
   if (existing && existing.id !== city.id) {
@@ -77,20 +80,20 @@ export async function deleteCity(cityId: string) {
   const session = await getServerSession(authOptions);
   const user = requireSupervisor(session);
 
-  await getRegionalCity(cityId, user.regional);
+  const { regional } = await getRegionalCity(cityId, user);
 
   // Técnicos desta cidade vão para Ausente — no cadastro e também nos planos
   // por data. Os planos guardam o id da cidade sem chave estrangeira; se não
   // forem atualizados, o técnico some do quadro nos dias já planejados (não
   // cai em cidade nenhuma nem nos ausentes).
-  const regionalTechnician = { technician: { regional: user.regional } };
+  const regionalTechnician = { technician: { regional } };
   await prisma.$transaction([
     prisma.technician.updateMany({
-      where: { cityId, regional: user.regional },
+      where: { cityId, regional },
       data: { cityId: null, supportCityId: null, onLeave: true },
     }),
     prisma.technician.updateMany({
-      where: { supportCityId: cityId, regional: user.regional },
+      where: { supportCityId: cityId, regional },
       data: { supportCityId: null },
     }),
     prisma.technicianDayPlan.updateMany({

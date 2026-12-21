@@ -1,14 +1,18 @@
-import { getServerSession } from 'next-auth';
-import { redirect } from 'next/navigation';
-import { Regional } from '@prisma/client';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { KanbanBoard } from '@/components/KanbanBoard';
 import { Footer } from '@/components/Footer';
-import { requireSessionUser } from '@/lib/session';
+import { getPageUser } from '@/lib/pageSession';
 import { getTodayDateKey, getUnplannedDayState, normalizeSelectedDate } from '@/lib/schedule';
 import type { CityWithTechnicians, DailyScheduleConfig, TechnicianWithCity } from '@/types';
+import { getRegionalScope, regionalWhere } from '@/lib/access';
+import { compareRegionals } from '@/lib/regional';
+import {
+  applyLoadRemovals,
+  buildTechnicianHubsoft,
+  groupOrdersByTechnician,
+  loadHubsoftOrdersForDate,
+} from '@/lib/hubsoft/view.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -18,13 +22,13 @@ interface DashboardPageProps {
 }
 
 export default async function DashboardPage({ searchParams }: DashboardPageProps) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) redirect('/login');
-
-  const user = requireSessionUser(session);
+  const user = await getPageUser();
+  // Supervisor: só a regional dele. Admin e operacional: todas.
+  // Quem pode mexer em ausência e na carga: supervisor e admin.
   const isSupervisor = user.role === 'SUPERVISOR';
-  const accessibleRegionals = isSupervisor ? [user.regional] : [Regional.DF02, Regional.DF03];
-  const headerRegional = isSupervisor ? user.regional : 'DF02 + DF03';
+  const canManage = user.role === 'SUPERVISOR' || user.role === 'ADMIN';
+  const scope = getRegionalScope(user);
+  const headerRegional = isSupervisor ? user.regional : 'Todas as regionais';
   const resolvedSearchParams = (await searchParams) ?? {};
   const rawSelectedDate = Array.isArray(resolvedSearchParams.date)
     ? resolvedSearchParams.date[0]
@@ -39,13 +43,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     isEditable: true,
   };
 
-  const [cities, technicians, dayPlans] = await Promise.all([
+  const [cities, technicians, dayPlans, hubsoftOrders, loadRemovals] = await Promise.all([
     prisma.city.findMany({
-      where: { regional: { in: accessibleRegionals } },
+      where: regionalWhere(scope),
       orderBy: [{ regional: 'asc' }, { order: 'asc' }],
     }),
     prisma.technician.findMany({
-      where: { regional: { in: accessibleRegionals } },
+      where: regionalWhere(scope),
       orderBy: [{ regional: 'asc' }, { order: 'asc' }, { name: 'asc' }],
       include: { city: true, supportCity: true },
     }),
@@ -53,11 +57,34 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       ? prisma.technicianDayPlan.findMany({
           where: {
             dateKey: selectedDate,
-            technician: { regional: { in: accessibleRegionals } },
+            technician: regionalWhere(scope),
           },
         })
       : Promise.resolve([]),
+    loadHubsoftOrdersForDate(selectedDate, todayDate, scope),
+    prisma.hubsoftLoadRemoval.findMany({
+      select: { orderId: true, technicianHubsoftId: true, removedByName: true },
+    }),
   ]);
+
+  const { byTechnician: hubsoftByTechnician, unassigned: unassignedOrders } =
+    groupOrdersByTechnician(hubsoftOrders);
+  applyLoadRemovals(
+    hubsoftByTechnician,
+    unassignedOrders,
+    hubsoftOrders,
+    loadRemovals,
+    new Map(
+      technicians
+        .filter((technician) => technician.hubsoftId !== null)
+        .map((technician) => [technician.hubsoftId as number, technician.name])
+    )
+  );
+  // Regionais do escopo: as das cidades e as dos técnicos (uma regional nova do
+  // Hubsoft pode ter só técnicos, todos em Ausente).
+  const accessibleRegionals = Array.from(
+    new Set([...cities.map((city) => city.regional), ...technicians.map((t) => t.regional)])
+  ).sort(compareRegionals);
 
   const cityLookup = new Map(cities.map((city) => [city.id, city]));
   const planLookup = new Map(dayPlans.map((plan) => [plan.technicianId, plan]));
@@ -90,7 +117,12 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       // Verde persiste em todas as datas até trocarem ou ele sair da área.
       areas: technician.areas,
       onPickup: dayState.onPickup,
+      hubsoft:
+        technician.hubsoftId !== null
+          ? buildTechnicianHubsoft(hubsoftByTechnician.get(technician.hubsoftId))
+          : null,
       order: plan?.order ?? technician.order,
+      pinned: plan?.pinned ?? false,
       sharedCellId: dayState.sharedCellId,
       city:
         resolvedOnLeave || !resolvedCityId
@@ -147,9 +179,17 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         role={user.role}
         regional={headerRegional}
         isSupervisor={isSupervisor}
+        canManage={canManage}
       />
       <main className="flex-1 overflow-hidden">
-        <KanbanBoard cities={boardCities} isSupervisor={isSupervisor} dailySchedule={dailySchedule} />
+        <KanbanBoard
+          cities={boardCities}
+          isSupervisor={isSupervisor}
+          canManage={canManage}
+          isAdmin={user.role === 'ADMIN'}
+          dailySchedule={dailySchedule}
+          unassignedOrders={unassignedOrders}
+        />
       </main>
       <Footer compact />
     </div>

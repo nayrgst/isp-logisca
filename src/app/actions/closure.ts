@@ -2,7 +2,8 @@
 
 import { revalidatePath } from 'next/cache';
 import { getServerSession } from 'next-auth';
-import { ClosureAgent, Regional } from '@prisma/client';
+import { ClosureAgent } from '@prisma/client';
+import { isValidRegionalCode, type Regional } from '@/lib/regional';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { requireSessionUser } from '@/lib/session';
@@ -52,7 +53,7 @@ export async function registerClosure(input: {
     throw new Error('Agente inválido');
   }
 
-  if (!Object.values(Regional).includes(input.regional)) {
+  if (!isValidRegionalCode(input.regional)) {
     throw new Error('Regional inválida');
   }
 

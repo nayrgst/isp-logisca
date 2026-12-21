@@ -1,4 +1,4 @@
-import { Regional } from '@prisma/client';
+import { isValidRegionalCode, type Regional } from '@/lib/regional';
 
 const SCHEDULE_TIMEZONE = 'America/Sao_Paulo';
 
@@ -78,7 +78,7 @@ export function getUnplannedDayState<T extends UnplannedDayFields>(
 }
 
 export function shouldUseDailySchedule(regional: Regional, dateKey?: string | null) {
-  if (!Object.values(Regional).includes(regional) || !dateKey) {
+  if (!isValidRegionalCode(regional) || !dateKey) {
     return false;
   }
 

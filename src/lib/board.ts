@@ -1,4 +1,19 @@
-import type { CityWithTechnicians, FilterMode, TechnicianCell, TechnicianWithCity } from '@/types';
+import type {
+  AreaFilter,
+  BondFilter,
+  CityWithTechnicians,
+  TechnicianCell,
+  TechnicianWithCity,
+} from '@/types';
+import {
+  countOrders,
+  matchesStatusFilter,
+  countDayLoad,
+  mergeOrders,
+  sortOrders,
+  visibleOrders,
+  type StatusFilter,
+} from '@/lib/hubsoft/stages';
 
 function sortTechnicians(a: TechnicianWithCity, b: TechnicianWithCity) {
   if (a.order !== b.order) return a.order - b.order;
@@ -68,32 +83,137 @@ export function flattenCellsToTechnicians(
   );
 }
 
-export function doesTechnicianMatchFilters(
+/* Perfil do técnico para os filtros. Vem do nome no Hubsoft (tokens INF/INFRA,
+   IRR, ANQ, CLT, TER); técnico só manual usa o tipo do cadastro (CLT/TER). */
+export function getTechnicianProfile(technician: TechnicianWithCity) {
+  const name = technician.hubsoftName ?? technician.name;
+  const hasInfra = Boolean(technician.hasInfra) || /\bINF(RA)?\b/i.test(name);
+  const hasTer = technician.hubsoftId ? Boolean(technician.hasTer) : technician.type === 'TER';
+  const hasClt = technician.hubsoftId ? Boolean(technician.hasClt) : technician.type === 'CLT';
+  const hasIrr = Boolean(technician.hasIrr);
+  // ANQ vem só do nome no Hubsoft ("DF01-ANQ-CLT - Fulano"); não tem coluna no banco.
+  const hasAnq = /(^|[^A-Z])ANQ([^A-Z]|$)/i.test(technician.hubsoftName ?? '');
+  return { hasInfra, hasIrr, hasAnq, hasClt, hasTer };
+}
+
+export interface BoardFilters {
+  area: AreaFilter;
+  bond: BondFilter;
+  status: StatusFilter;
+  search: string;
+}
+
+export function doesTechnicianMatchProfile(
   technician: TechnicianWithCity,
-  filterMode: FilterMode,
-  search: string
+  area: AreaFilter,
+  bond: BondFilter
 ) {
-  const normalizedSearch = search.trim().toLowerCase();
+  const profile = getTechnicianProfile(technician);
+  if (area === 'INFRA' && !profile.hasInfra) return false;
+  if (area === 'IRR' && !profile.hasIrr) return false;
+  if (area === 'ANQ' && !profile.hasAnq) return false;
+  if (bond === 'CLT' && !profile.hasClt) return false;
+  if (bond === 'TER' && !profile.hasTer) return false;
+  return true;
+}
 
-  if (filterMode === 'MEI' && technician.type !== 'TER') return false;
-  if (filterMode === 'CLT' && technician.type !== 'CLT') return false;
+export function doesTechnicianMatchFilters(technician: TechnicianWithCity, filters: BoardFilters) {
+  if (!doesTechnicianMatchProfile(technician, filters.area, filters.bond)) return false;
 
+  if (filters.status !== 'ALL') {
+    if (!technician.hubsoft || !matchesStatusFilter(technician.hubsoft.counts, filters.status)) return false;
+  }
+
+  const normalizedSearch = filters.search.trim().toLowerCase();
   if (!normalizedSearch) return true;
 
   return (
     technician.name.toLowerCase().includes(normalizedSearch) ||
-    technician.code.toLowerCase().includes(normalizedSearch)
+    technician.code.toLowerCase().includes(normalizedSearch) ||
+    (technician.hubsoftName ?? '').toLowerCase().includes(normalizedSearch)
   );
 }
 
-export function doesCellMatchFilters(
-  cell: TechnicianCell,
-  filterMode: FilterMode,
-  search: string
-) {
-  return cell.technicians.some((technician) =>
-    doesTechnicianMatchFilters(technician, filterMode, search)
+export function doesCellMatchFilters(cell: TechnicianCell, filters: BoardFilters) {
+  // Situação das OS: a dupla responde pelo conjunto das OS dos dois.
+  if (filters.status !== 'ALL') {
+    const counts = getCellHubsoft(cell).counts;
+    if (!matchesStatusFilter(counts, filters.status)) return false;
+    return cell.technicians.some((technician) =>
+      doesTechnicianMatchFilters(technician, { ...filters, status: 'ALL' })
+    );
+  }
+  return cell.technicians.some((technician) => doesTechnicianMatchFilters(technician, filters));
+}
+
+/* Aplica a visão do Hubsoft ao técnico: esconde (ou não) as OS opcionais e
+   preenche FIELD/DELIVERY com a carga do dia. Idempotente: parte sempre de
+   `sourceOrders`, então pode ser reaplicada depois de mover cards. */
+export function withHubsoftView(technician: TechnicianWithCity, showOptional: boolean): TechnicianWithCity {
+  const hubsoft = technician.hubsoft;
+  if (!hubsoft) return technician;
+  const source = hubsoft.sourceOrders ?? hubsoft.orders;
+  const orders = visibleOrders(source, showOptional);
+  const load = countDayLoad(source, showOptional);
+  return {
+    ...technician,
+    canField: true,
+    canDelivery: true,
+    canPickup: true,
+    canDoorRelease: true,
+    osField: load.field,
+    osDelivery: load.delivery,
+    osPickup: load.pickup,
+    osDoorRelease: load.door,
+    hubsoft: { sourceOrders: source, orders, counts: countOrders(orders) },
+  };
+}
+
+/** Dupla com técnico do Hubsoft: os campos do card somam as OS da dupla, sem repetir. */
+export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean): TechnicianCell {
+  if (cell.technicians.length < 2 || !cell.technicians.some((technician) => technician.hubsoft)) return cell;
+  const load = countDayLoad(
+    mergeOrders(
+      cell.technicians.map((technician) => technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders)
+    ),
+    showOptional
   );
+  return {
+    ...cell,
+    technicians: cell.technicians.map((technician) => ({
+      ...technician,
+      osField: load.field,
+      osDelivery: load.delivery,
+      osPickup: load.pickup,
+      osDoorRelease: load.door,
+    })),
+  };
+}
+
+/* Técnico (ou dupla) do Hubsoft sem nenhuma OS na carga do dia: nada em
+   execução, reservado, pendente nem finalizado no dia (reagendada não conta).
+   Vai para o card do fim da regional, junto com os ausentes. Técnico só
+   manual (sem vínculo com o Hubsoft) não entra: a carga dele é digitada. */
+export function isIdleHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
+  if (cell.technicians.length === 0) return false;
+  if (!cell.technicians.every((technician) => technician.hubsoft && !technician.onLeave)) return false;
+  // Supervisor colocou aqui à mão: fica onde ele pôs.
+  if (cell.technicians.some((technician) => technician.pinned)) return false;
+  const load = countDayLoad(
+    mergeOrders(cell.technicians.map((technician) => technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders)),
+    true
+  );
+  return load.field + load.delivery + load.pickup + load.door === 0;
+}
+
+/** OS do Hubsoft de uma célula (técnico ou dupla), sem repetir OS em comum. */
+export function getCellHubsoft(cell: Pick<TechnicianCell, 'technicians'>) {
+  const orders = mergeOrders(cell.technicians.map((technician) => technician.hubsoft?.orders));
+  return {
+    linked: cell.technicians.some((technician) => technician.hubsoft),
+    orders: sortOrders(orders),
+    counts: countOrders(orders),
+  };
 }
 
 type OperationFlags = Pick<
