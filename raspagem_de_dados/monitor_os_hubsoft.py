@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import re
@@ -20,7 +19,6 @@ PASTA_BASE = os.path.dirname(os.path.abspath(__file__))
 PASTA_SESSAO = os.path.join(PASTA_BASE, "sessao_hubsoft")
 
 ARQUIVO_JSON = os.path.join(PASTA_BASE, "ordens_servico_hubsoft.json")
-ARQUIVO_CSV = os.path.join(PASTA_BASE, "ordens_servico_hubsoft.csv")
 ARQUIVO_DEBUG_FILTRO = os.path.join(PASTA_BASE, "debug_filtro_headless.png")
 ARQUIVO_STATUS = os.path.join(PASTA_BASE, "status_coleta.json")  # alimenta o cronômetro do ISP
 
@@ -63,6 +61,111 @@ CAMPOS_VOLATEIS = {
     "_controle_ultima_verificacao",
     "_controle_data_finalizacao",
 }
+
+
+# ================= ENXUGAMENTO DAS OS =================
+# O HubSoft devolve cada OS com ~20 KB (anexos, SLAs, 4 endereços completos,
+# fotos dos técnicos...). Com a janela de 17 dias são ~15 mil OS e o coletor
+# chegou a 2,6 GB de RAM e foi morto pelo sistema (OOM). Guardamos só o que o
+# ISP (src/lib/hubsoft/parse.ts) e este coletor usam.
+
+def _so(d, chaves):
+    if not isinstance(d, dict):
+        return d
+    return {k: d[k] for k in chaves if k in d}
+
+
+def _enxugar_endereco(end):
+    if not isinstance(end, dict):
+        return end
+    novo = _so(end, ("id_endereco_numero", "endereco", "numero", "bairro", "cep", "complemento", "referencia"))
+    cidade = end.get("cidade")
+    if isinstance(cidade, dict):
+        novo["cidade"] = _so(cidade, ("id_cidade", "nome"))
+        estado = cidade.get("estado")
+        if isinstance(estado, dict):
+            novo["cidade"]["estado"] = _so(estado, ("sigla",))
+    return novo
+
+
+def _enxugar_usuario(u):
+    return _so(u, ("id", "name", "display"))
+
+
+def enxugar_os(item):
+    if not isinstance(item, dict) or item.get("_enxuta"):
+        return item
+    novo = {}
+    for k, v in item.items():
+        # Campos simples (datas, status, descrições) são pequenos: ficam todos.
+        if not isinstance(v, (dict, list)):
+            novo[k] = v
+    novo["_enxuta"] = True
+
+    tipo = item.get("tipo_ordem_servico")
+    if tipo is not None:
+        novo["tipo_ordem_servico"] = _so(tipo, ("id_tipo_ordem_servico", "descricao", "destino", "display"))
+    prio = item.get("prioridade")
+    if prio is not None:
+        novo["prioridade"] = _so(prio, ("id_prioridade", "descricao", "display"))
+    motivo = item.get("motivo_fechamento")
+    if motivo is not None:
+        novo["motivo_fechamento"] = _so(motivo, ("id_motivo_fechamento", "descricao", "display"))
+    if "usuario_abertura" in item:
+        novo["usuario_abertura"] = _enxugar_usuario(item.get("usuario_abertura"))
+
+    tecnicos = item.get("tecnicos")
+    if isinstance(tecnicos, list):
+        novo["tecnicos"] = [_enxugar_usuario(t) for t in tecnicos]
+    ost = item.get("ordem_servico_tecnico")
+    if isinstance(ost, list):
+        novo["ordem_servico_tecnico"] = [
+            {**_so(t, ("id_ordem_servico_tecnico", "id_usuario")), "usuario": _enxugar_usuario(t.get("usuario"))}
+            if isinstance(t, dict) else t
+            for t in ost
+        ]
+
+    cs = item.get("cliente_servico")
+    if isinstance(cs, dict):
+        ncs = _so(cs, ("id_cliente_servico", "id_cliente", "id_servico", "display", "endereco_numero_completo"))
+        if "cliente" in cs:
+            ncs["cliente"] = _so(cs.get("cliente"), ("id_cliente", "codigo_cliente", "nome_razaosocial", "display"))
+        if "servico" in cs:
+            ncs["servico"] = _so(cs.get("servico"), ("id_servico", "descricao"))
+        if "servico_status" in cs:
+            ncs["servico_status"] = _so(cs.get("servico_status"), ("descricao", "display"))
+        inst = cs.get("endereco_instalacao")
+        if isinstance(inst, dict):
+            ncs["endereco_instalacao"] = {"endereco_numero": _enxugar_endereco(inst.get("endereco_numero"))}
+        enderecos = cs.get("cliente_servico_endereco")
+        if isinstance(enderecos, list):
+            ncs["cliente_servico_endereco"] = [
+                {"tipo": e.get("tipo"), "endereco_numero": _enxugar_endereco(e.get("endereco_numero"))}
+                for e in enderecos
+                if isinstance(e, dict) and str(e.get("tipo") or "").lower() == "instalacao"
+            ]
+        novo["cliente_servico"] = ncs
+    elif "cliente_servico" in item:
+        novo["cliente_servico"] = cs
+
+    for chave in ("pop", "prospecto"):
+        orig = item.get(chave)
+        if isinstance(orig, dict):
+            nd = _so(orig, ("id_pop", "id_prospecto", "nome", "nome_razaosocial", "endereco_numero_completo"))
+            if "endereco_numero" in orig:
+                nd["endereco_numero"] = _enxugar_endereco(orig.get("endereco_numero"))
+            novo[chave] = nd
+        elif chave in item:
+            novo[chave] = orig
+
+    atend = item.get("atendimento")
+    if isinstance(atend, dict):
+        novo["atendimento"] = _so(atend, (
+            "id_atendimento", "protocolo", "data_fechamento_br", "data_fechamento_timestamp", "destino_atendimento",
+        ))
+    elif "atendimento" in item:
+        novo["atendimento"] = atend
+    return novo
 
 
 def como_int(valor):
@@ -1163,6 +1266,30 @@ def obter_dt_finalizacao(plano, agora):
     return dt_exec or dt_prog or agora
 
 
+def ler_json_os(caminho):
+    """Lê a base de OS. O arquivo é gravado com uma OS por linha, então dá
+    para ler aos poucos, sem carregar o texto inteiro de uma vez. Arquivos no
+    formato antigo (indentado) caem no json.load normal."""
+    with open(caminho, "r", encoding="utf-8") as f:
+        primeira = f.readline()
+        if primeira.strip() == "[":
+            lista = []
+            try:
+                for linha in f:
+                    linha = linha.strip()
+                    if not linha or linha == "]":
+                        continue
+                    if linha.endswith(","):
+                        linha = linha[:-1]
+                    lista.append(json.loads(linha))
+                return lista
+            except ValueError:
+                lista = None
+        f.seek(0)
+        dados = json.load(f)
+    return dados if isinstance(dados, list) else dados.get("ordens_servico", [])
+
+
 def carregar_base_existente():
     banco = {}
     mapa_id = {}
@@ -1178,13 +1305,12 @@ def carregar_base_existente():
 
     if os.path.exists(ARQUIVO_JSON):
         try:
-            with open(ARQUIVO_JSON, "r", encoding="utf-8") as f:
-                dados_json = json.load(f)
-            lista_json = dados_json if isinstance(dados_json, list) else dados_json.get("ordens_servico", [])
+            lista_json = ler_json_os(ARQUIVO_JSON)
             if isinstance(lista_json, list):
                 for item in lista_json:
                     if not isinstance(item, dict):
                         continue
+                    item = enxugar_os(item)
                     plano = achatar_os(item)
                     cod, id_os, num_os = extrair_codigos_identificadores(plano)
                     if not cod:
@@ -1195,46 +1321,9 @@ def carregar_base_existente():
                     if num_os:
                         mapa_num[num_os] = cod
                     registrar_colunas(plano)
+            del lista_json
         except Exception as e:
             print(f"Aviso ao ler JSON existente ({ARQUIVO_JSON}): {e}")
-
-    if os.path.exists(ARQUIVO_CSV):
-        try:
-            with open(ARQUIVO_CSV, "r", encoding="utf-8-sig", newline="") as f_csv:
-                reader = csv.DictReader(f_csv, delimiter=";")
-                if reader.fieldnames:
-                    for col in reader.fieldnames:
-                        if col and col not in colunas_set:
-                            colunas_set.add(col)
-                            ordem_colunas.append(col)
-
-                for linha in reader:
-                    plano_csv = {k: (v if v is not None else "") for k, v in linha.items() if k}
-                    cod, id_os, num_os = extrair_codigos_identificadores(plano_csv)
-                    if not cod:
-                        continue
-
-                    chave_existente = (
-                        (num_os and mapa_num.get(num_os))
-                        or (id_os and mapa_id.get(id_os))
-                        or (cod if cod in banco else None)
-                    )
-
-                    if chave_existente is None:
-                        banco[cod] = {"bruto": dict(plano_csv), "plano": plano_csv}
-                        if id_os:
-                            mapa_id[id_os] = cod
-                        if num_os:
-                            mapa_num[num_os] = cod
-                    else:
-                        alvo_plano = banco[chave_existente]["plano"]
-                        for c_ctrl in ("_controle_primeira_coleta", "_controle_ultima_alteracao", "_controle_data_finalizacao"):
-                            if not alvo_plano.get(c_ctrl) and plano_csv.get(c_ctrl):
-                                alvo_plano[c_ctrl] = plano_csv[c_ctrl]
-                                if isinstance(banco[chave_existente]["bruto"], dict):
-                                    banco[chave_existente]["bruto"][c_ctrl] = plano_csv[c_ctrl]
-        except Exception as e:
-            print(f"Aviso ao ler CSV existente ({ARQUIVO_CSV}): {e}")
 
     return banco, mapa_id, mapa_num, ordem_colunas
 
@@ -1419,31 +1508,21 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
     return banco, ordem_colunas, stats
 
 
-def salvar_arquivos_json_csv(banco, ordem_colunas):
+def salvar_arquivo_json(banco):
+    # Grava só o JSON, que é o que o ISP lê (o CSV deixou de ser gerado).
     lista_bruta = [reg["bruto"] for reg in banco.values()]
-    lista_plana = [reg["plano"] for reg in banco.values()]
 
     tmp_json = ARQUIVO_JSON + ".tmp"
+    # Uma OS por linha, sem indentação: arquivo ~3x menor e gravado aos poucos
+    # (json.dump com indent=2 deixava o arquivo com 300+ MB).
     with open(tmp_json, "w", encoding="utf-8") as f_json:
-        json.dump(lista_bruta, f_json, ensure_ascii=False, indent=2)
+        f_json.write("[\n")
+        for i, registro in enumerate(lista_bruta):
+            if i:
+                f_json.write(",\n")
+            f_json.write(json.dumps(registro, ensure_ascii=False, separators=(",", ":")))
+        f_json.write("\n]\n")
     os.replace(tmp_json, ARQUIVO_JSON)
-
-    tmp_csv = ARQUIVO_CSV + ".tmp"
-    with open(tmp_csv, "w", newline="", encoding="utf-8-sig") as f_csv:
-        writer = csv.writer(f_csv, delimiter=";")
-        writer.writerow(ordem_colunas)
-        for plano in lista_plana:
-            writer.writerow([plano.get(c, "") for c in ordem_colunas])
-
-    try:
-        os.replace(tmp_csv, ARQUIVO_CSV)
-    except PermissionError:
-        csv_alternativo = os.path.join(PASTA_BASE, "ordens_servico_hubsoft_em_uso.csv")
-        os.replace(tmp_csv, csv_alternativo)
-        print(
-            f"AVISO: '{ARQUIVO_CSV}' está aberto no Excel! "
-            f"O JSON foi atualizado normalmente e uma cópia do CSV foi salva em '{csv_alternativo}'."
-        )
 
 
 # ================= EXECUÇÃO DO CICLO =================
@@ -1473,7 +1552,7 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
             cid = chave_unica_os(item)
             if cid not in ids_ciclo:
                 ids_ciclo.add(cid)
-                registros_ciclo.append(item)
+                registros_ciclo.append(enxugar_os(item))
                 novos += 1
         return novos
 
@@ -1740,9 +1819,9 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
 
             context.close()
 
-    print("4/4 - Analisando e atualizando arquivos JSON e CSV existentes...")
+    print("4/4 - Analisando e atualizando o arquivo JSON...")
     banco_atualizado, colunas_ordenadas, stats = sincronizar_e_limpar_base(registros_ciclo, agora=datetime.now())
-    salvar_arquivos_json_csv(banco_atualizado, colunas_ordenadas)
+    salvar_arquivo_json(banco_atualizado)
 
     resumo_status_str = " | ".join(f"{k}: {v}" for k, v in sorted(stats["por_status"].items()))
     print(
@@ -1756,9 +1835,9 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
         f"  • Finalizadas excluídas (após {DIAS_RETENCAO_FINALIZADAS} dias): {stats['excluidas_pos_2_dias'] + stats['ignoradas_ja_expiradas']} O.S.\n"
         f"  • Sem aparecer na API há +48h:      {stats['excluidas_sem_verificacao']} O.S. (removidas)\n"
         f"  • Contagem por Status na base:      {resumo_status_str or 'vazio'}\n"
-        f"  • TOTAL ATUAL NO JSON E CSV:        {stats['total_final']} O.S."
+        f"  • TOTAL ATUAL NO JSON:              {stats['total_final']} O.S."
     )
-    print(f"Arquivos sincronizados:\n  -> {ARQUIVO_JSON}\n  -> {ARQUIVO_CSV}")
+    print(f"Arquivo sincronizado:\n  -> {ARQUIVO_JSON}")
     return stats
 
 
