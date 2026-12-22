@@ -359,23 +359,10 @@ export function parseOrder(raw: Raw): ParsedOrder | null {
 
 /** Chave de coluna: "Goiânia" e "Goiânia/GO" são a mesma; "Riacho Fundo" e
     "Riacho Fundo I" também (grafias do DF padronizadas). */
-/* Colunas cadastradas à mão (antes da integração) que juntam lugares que o
-   Hubsoft separa. Sem isto a sincronização criava uma coluna nova ao lado da
-   antiga (ex.: "VALPARAÍSO" e "Valparaíso de Goiás/GO"). */
-const COLUMN_KEY_ALIASES = new Map<string, string>([
-  ['VALPARAISO DE GOIAS', 'VALPARAISO'],
-  ['CIDADE OCIDENTAL', 'OCIDENTAL'],
-  ['RECANTO DAS EMAS', 'RECANTO'],
-  ['SAMAMBAIA NORTE', 'SAMAMBAIA'],
-  ['SAMAMBAIA SUL', 'SAMAMBAIA'],
-  ['GAMA', 'PONTE ALTA'],
-]);
-
 export function columnKey(columnName: string) {
   const { name, uf } = splitCityLabel(columnName);
   const base = !uf || uf === 'DF' ? standardizeDfDistrict(name) ?? name : name;
-  const key = normalizeKey(base).replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return COLUMN_KEY_ALIASES.get(key) ?? key;
+  return normalizeKey(base).replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** Hash do que o ISP mostra: OS sem mudança não é regravada a cada 10 min. */
