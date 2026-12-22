@@ -482,6 +482,10 @@ export async function persistTechnicianLayout(
 
   const session = await getServerSession(authOptions);
   const user = requireSessionUser(session);
+  // Mudar técnico de lugar (cidade, ordem, Ausente) é só de supervisor e admin.
+  if (!isManagerRole(user.role)) {
+    throw new Error('Só supervisor ou admin pode mover técnicos');
+  }
   const accessibleRegionals = getAccessibleRegionals(user);
   const uniqueUpdates = Array.from(new Map(updates.map((update) => [update.id, update])).values());
   const technicianIds = uniqueUpdates.map((update) => update.id);

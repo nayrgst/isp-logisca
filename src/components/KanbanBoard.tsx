@@ -71,6 +71,7 @@ import type {
   CityWithTechnicians,
   DailyScheduleConfig,
   TechnicianCell,
+  TechnicianWithCity,
   UfView,
 } from '@/types';
 
@@ -504,7 +505,8 @@ export function KanbanBoard({
       [area !== 'ALL' ? area : null, bond !== 'ALL' ? bond : null].filter(Boolean).join(' ') || 'GERAL';
 
     const exportCities = visibleCityEntries.filter(
-      ({ cells, supportTechnicians }) => cells.length > 0 || supportTechnicians.length > 0
+      ({ cells, idleCells, supportTechnicians }) =>
+        cells.length > 0 || idleCells.length > 0 || supportTechnicians.length > 0
     );
     const total = exportCities.reduce(
       (sum, { cells }) =>
@@ -516,7 +518,34 @@ export function KanbanBoard({
       0
     );
 
-    const blocks = exportCities.map(({ city, cells, supportTechnicians }) => {
+    const memberText = (technician: TechnicianWithCity) => {
+      const codeSuffix = hasVisibleTechnicianCode(technician.code) ? ` [${technician.code}]` : '';
+      // Ausente com motivo escolhido: o motivo vai junto do código no texto.
+      const absenceSuffix =
+        technician.onLeave && isAbsenceReason(technician.absenceReason)
+          ? ` (${getAbsenceLabel(technician.absenceReason)})`
+          : '';
+      return `${technician.name}${codeSuffix}${absenceSuffix}`;
+    };
+
+    const blocks = exportCities.map(({ city, cells, idleCells, supportTechnicians }) => {
+      // Card Ausente da regional: ausentes e quem está sem OS na carga.
+      if (city.isVirtual) {
+        const lines: string[] = [`🚫 ${city.name.toUpperCase()}`, ''];
+        if (cells.length > 0) {
+          lines.push(`*[AUSENTES]* (${cells.reduce((n, cell) => n + cell.technicians.length, 0)})`);
+          cells.forEach((cell) => lines.push(`• ${cell.technicians.map(memberText).join(' + ')}`));
+        }
+        if (idleCells.length > 0) {
+          if (cells.length > 0) lines.push('');
+          lines.push(`*[SEM OS NA CARGA]* (${idleCells.reduce((n, { cell }) => n + cell.technicians.length, 0)})`);
+          idleCells.forEach(({ cell, cityName }) =>
+            lines.push(`• ${cell.technicians.map(memberText).join(' + ')} (${cityName})`)
+          );
+        }
+        return lines.join('\n').trimEnd();
+      }
+
       const terLines: string[] = [];
       const cltLines: string[] = [];
 
@@ -525,19 +554,7 @@ export function KanbanBoard({
         if (!reference) return;
 
         const load = getCellLoad(cell);
-        const memberLabel = cell.technicians
-          .map((technician) => {
-            const codeSuffix = hasVisibleTechnicianCode(technician.code)
-              ? ` [${technician.code}]`
-              : '';
-            // Ausente com motivo escolhido: o motivo vai junto do código no texto.
-            const absenceSuffix =
-              technician.onLeave && isAbsenceReason(technician.absenceReason)
-                ? ` (${getAbsenceLabel(technician.absenceReason)})`
-                : '';
-            return `${technician.name}${codeSuffix}${absenceSuffix}`;
-          })
-          .join(' + ');
+        const memberLabel = cell.technicians.map(memberText).join(' + ');
 
         const line = `• ${memberLabel} - ${load}`;
 
@@ -825,6 +842,8 @@ export function KanbanBoard({
   // Aplica o novo layout na tela na hora e grava a ordem das colunas mexidas;
   // se o servidor recusar, volta ao estado anterior.
   function commitLayout(nextCities: CityWithTechnicians[], affectedCityIds: Set<string>) {
+    // Mover técnico (arrastar, Mover, seleção) é só de supervisor e admin.
+    if (!canManage) return;
     // Só vai para o servidor quem mudou de coluna ou de posição: cada técnico
     // é uma ida ao banco, e regravar a coluna inteira deixava cada movimento
     // com 7–8 s (no domingo, Ausente tem 40+ técnicos).
@@ -1134,7 +1153,7 @@ export function KanbanBoard({
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {!isScheduleReadOnly && (
+          {!isScheduleReadOnly && canManage && (
             <Button
               variant={isSelecting ? 'primary' : 'outline'}
               size="sm"

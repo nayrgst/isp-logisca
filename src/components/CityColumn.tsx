@@ -304,7 +304,7 @@ export function CityColumn({
                     supportCity={supportCity}
                     scheduleDate={scheduleDate}
                     readOnly={readOnly}
-                    draggable={!readOnly}
+                    draggable={!readOnly && isSupervisor}
                     greenArea={isGreenArea}
                     onDelete={isSupervisor ? handleDelete : undefined}
                   />
@@ -314,7 +314,7 @@ export function CityColumn({
                     technician={item.cell.technicians[0]}
                     dragId={item.cell.id}
                     isSupervisor={isSupervisor}
-                    draggable={!readOnly}
+                    draggable={!readOnly && isSupervisor}
                     supportCity={supportCity}
                     scheduleDate={scheduleDate}
                     readOnly={readOnly}
@@ -359,14 +359,14 @@ export function CityColumn({
                         isSupervisor={isSupervisor}
                         scheduleDate={scheduleDate}
                         readOnly={readOnly}
-                        draggable={!readOnly}
+                        draggable={!readOnly && isSupervisor}
                       />
                     ) : (
                       <TechnicianCard
                         technician={cell.technicians[0]}
                         dragId={cell.id}
                         isSupervisor={isSupervisor}
-                        draggable={!readOnly}
+                        draggable={!readOnly && isSupervisor}
                         scheduleDate={scheduleDate}
                         readOnly={readOnly}
                       />
