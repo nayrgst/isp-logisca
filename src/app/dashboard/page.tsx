@@ -1,4 +1,5 @@
 import { isInfraCityName } from '@/lib/infra';
+import { columnKey } from '@/lib/hubsoft/parse';
 import { prisma } from '@/lib/prisma';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { KanbanBoard } from '@/components/KanbanBoard';
@@ -114,6 +115,10 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   ).sort(compareRegionals);
 
   const cityLookup = new Map(cities.map((city) => [city.id, city]));
+  // Colunas com OS no dia: cidade sem OS e sem técnico fica oculta no quadro.
+  const columnsWithOrders = new Set(
+    hubsoftOrders.flatMap((order) => (order.cityName ? [columnKey(order.cityName)] : []))
+  );
   const planLookup = new Map(dayPlans.map((plan) => [plan.technicianId, plan]));
   // Card INFRA de cada regional: técnico de infra aparece só nele.
   const infraCityByRegional = new Map(
@@ -188,6 +193,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       .map((city) => ({
         ...city,
         name: isSupervisor ? city.name : `${city.name} · ${city.regional}`,
+        hasOrders: columnsWithOrders.has(columnKey(city.name)),
         technicians: mergedTechnicians.filter(
           (technician) => technician.regional === regional && !technician.onLeave && technician.cityId === city.id
         ),

@@ -358,12 +358,14 @@ export function KanbanBoard({
         ...entry,
         idleCells: entry.city.isVirtual ? idleByRegional.get(entry.city.regional) ?? [] : [],
       }))
+      // Cidade sem técnico e sem OS no dia fica oculta; volta sozinha quando
+      // aparecer OS ou técnico nela. O card Ausente da regional fica sempre.
       .filter(
-        ({ cells, idleCells, supportTechnicians }) =>
+        ({ city, cells, idleCells, supportTechnicians }) =>
           cells.length > 0 ||
           idleCells.length > 0 ||
           supportTechnicians.length > 0 ||
-          noFilters
+          (noFilters && (city.isVirtual || city.hasOrders))
       );
   },
     [

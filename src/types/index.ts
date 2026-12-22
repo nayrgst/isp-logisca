@@ -60,6 +60,8 @@ export interface CityWithTechnicians {
   order: number;
   technicians: TechnicianWithCity[];
   isVirtual?: boolean;
+  /** Tem OS do Hubsoft no dia do quadro (de qualquer técnico ou sem técnico). */
+  hasOrders?: boolean;
 }
 
 export type FilterMode = 'ALL' | 'MEI' | 'CLT';
