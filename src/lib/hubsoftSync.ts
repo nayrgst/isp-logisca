@@ -226,7 +226,7 @@ async function syncTechnicians(
       const own = tech.regional;
       const strict = isValidRegionalCode(own);
       const cityRegional = current.cityId ? cityRegionalById.get(current.cityId) ?? null : null;
-      const outsideOwn = strict && current.cityId !== null && cityRegional !== own;
+      const outsideOwn = strict && (current.cityId !== null ? cityRegional !== own : current.regional !== own);
       if (resetIds.has(current.id)) {
         const place = ownPlace(stats, Boolean(current.cityId) && !outsideOwn);
         if (place && (!current.cityId || cityKeyById.get(current.cityId) !== columnKey(place.name))) {
@@ -235,7 +235,7 @@ async function syncTechnicians(
           unplaced.push({ id: current.id, regional: own });
         }
       // Lotação definida à mão (supervisor arrastou / moveu) fica onde está.
-      } else if (current.source === 'HUBSOFT' && !current.placedManuallyAt) {
+      } else if (!current.placedManuallyAt) {
         if (outsideOwn) {
           const place = ownPlace(stats);
           if (place) relocations.push({ id: current.id, place });
