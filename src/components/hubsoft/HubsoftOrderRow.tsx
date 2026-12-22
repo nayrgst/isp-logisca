@@ -53,14 +53,15 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
     timeLabel = shift;
   }
 
-  async function copyNumber() {
+  async function copyText(text: string, message: string) {
     try {
-      await navigator.clipboard.writeText(order.number);
-      showToast(`OS ${order.number} copiada`, 'success');
+      await navigator.clipboard.writeText(text);
+      showToast(message, 'success');
     } catch {
       showToast('Não foi possível copiar.', 'error');
     }
   }
+  const copyNumber = () => copyText(order.number, `OS ${order.number} copiada`);
 
   const hover = [
     `OS ${order.number}`,
@@ -110,7 +111,13 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
       </button>
 
       {open && (
-        <div className="animate-fade-in space-y-1 border-t border-line px-2 py-1.5 text-[11px] text-ink-muted">
+        // O card do técnico é arrastável (sem seleção de texto): os detalhes
+        // da OS liberam a seleção e não começam o arraste.
+        <div
+          className="animate-fade-in cursor-text select-text space-y-1 border-t border-line px-2 py-1.5 text-[11px] text-ink-muted"
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="tabular break-all font-semibold text-ink">OS {order.number}</span>
             <button
@@ -128,6 +135,16 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
             <p>
               <span className="text-ink-subtle">Cliente:</span> {order.clientCode ? `(${order.clientCode}) ` : ''}
               {order.clientName}
+              {order.clientCode && (
+                <button
+                  type="button"
+                  onClick={() => copyText(order.clientCode!, `Código do cliente ${order.clientCode} copiado`)}
+                  title="Copiar o código do cliente"
+                  className="ml-1.5 rounded border border-line-strong px-1.5 align-middle text-[10px] text-ink-subtle transition-colors hover:text-ink"
+                >
+                  Copiar código
+                </button>
+              )}
             </p>
           )}
           {order.type && (
