@@ -67,6 +67,14 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     }),
   ]);
 
+  // Destinos da troca de regional (supervisor/admin): só id, nome e regional.
+  const transferCities = canManage
+    ? await prisma.city.findMany({
+        select: { id: true, name: true, regional: true },
+        orderBy: [{ regional: 'asc' }, { name: 'asc' }],
+      })
+    : [];
+
   const { byTechnician: hubsoftByTechnician, unassigned: unassignedOrders } =
     groupOrdersByTechnician(hubsoftOrders);
   applyLoadRemovals(
@@ -189,6 +197,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           isAdmin={user.role === 'ADMIN'}
           dailySchedule={dailySchedule}
           unassignedOrders={unassignedOrders}
+          transferCities={transferCities}
         />
       </main>
       <Footer compact />

@@ -16,13 +16,13 @@ import { CityColumn } from '@/components/CityColumn';
 import { TechnicianCard } from '@/components/TechnicianCard';
 import { TechnicianGroupCard } from '@/components/TechnicianGroupCard';
 import { useToast } from '@/components/ui/Toast';
-import { BoardActionsContext, type BoardActions } from '@/components/BoardActions';
+import { BoardActionsContext, type BoardActions, type TransferCity } from '@/components/BoardActions';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { DatePicker } from '@/components/ui/DatePicker';
 import { RegionalPicker } from '@/components/ui/RegionalPicker';
-import { persistTechnicianLayout, resetDailyOS } from '@/app/actions/technician';
+import { persistTechnicianLayout, resetDailyOS, transferTechnicians } from '@/app/actions/technician';
 import { restoreBoardFromHubsoft } from '@/app/actions/hubsoftLoad';
 import {
   buildTechnicianCells,
@@ -94,6 +94,8 @@ interface Props {
   isAdmin?: boolean;
   dailySchedule?: DailyScheduleConfig;
   unassignedOrders?: UnassignedOrder[];
+  /** Supervisor/admin: todas as cidades, para trocar o técnico de regional. */
+  transferCities?: TransferCity[];
 }
 
 const STATUS_VALUES = new Set(STATUS_FILTER_OPTIONS.map((option) => option.value));
@@ -114,6 +116,7 @@ export function KanbanBoard({
   isAdmin = false,
   dailySchedule,
   unassignedOrders = [],
+  transferCities = [],
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -968,6 +971,34 @@ export function KanbanBoard({
         showToast(`${who} → ${target.isVirtual ? 'Ausente' : target.name}`, 'success');
       }
     },
+    transfer:
+      canManage && transferCities.length > 0
+        ? {
+            getRegional(cellId) {
+              const sourceCityId = findContainerId(cellId);
+              return cities.find((city) => city.id === sourceCityId)?.regional ?? null;
+            },
+            cities: transferCities,
+            run(cellId, cityId) {
+              const cell = findCellById(cellId);
+              const target = transferCities.find((city) => city.id === cityId);
+              if (!cell || !target) return;
+              const who = cell.technicians.map((technician) => technician.name).join(' + ');
+              startTransition(async () => {
+                try {
+                  await transferTechnicians(
+                    cell.technicians.map((technician) => technician.id),
+                    cityId
+                  );
+                  showToast(`${who} → ${target.regional} · ${target.name} (a partir de hoje)`, 'success');
+                  router.refresh();
+                } catch (error) {
+                  showToast(error instanceof Error ? error.message : 'Não foi possível transferir', 'error');
+                }
+              });
+            },
+          }
+        : undefined,
     selection: {
       active: isSelecting && !isScheduleReadOnly,
       isSelected: (cellId) => selectedCellIds.has(cellId),

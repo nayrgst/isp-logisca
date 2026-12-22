@@ -14,9 +14,22 @@ export interface MoveTarget {
   isCurrent: boolean;
 }
 
+export interface TransferCity {
+  id: string;
+  name: string;
+  regional: string;
+}
+
 export interface BoardActions {
   getMoveTargets: (cellId: string) => MoveTarget[];
   moveCell: (cellId: string, targetCityId: string) => void;
+  /** Supervisor/admin: levar o card para uma cidade de outra regional. */
+  transfer?: {
+    /** Regional atual do card (null: card não encontrado). */
+    getRegional: (cellId: string) => string | null;
+    cities: TransferCity[];
+    run: (cellId: string, cityId: string) => void;
+  };
   /** Modo seleção do quadro: o card inteiro vira alvo de clique para marcar. */
   selection: {
     active: boolean;

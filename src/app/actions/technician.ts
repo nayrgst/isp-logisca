@@ -15,7 +15,7 @@ import {
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isManagerRole, requireSessionUser, requireSupervisor } from '@/lib/session';
-import { getUnplannedDayState, isValidDateKey, shouldUseDailySchedule } from '@/lib/schedule';
+import { getTodayDateKey, getUnplannedDayState, isValidDateKey, shouldUseDailySchedule } from '@/lib/schedule';
 import { createInternalTechnicianCode } from '@/lib/technician';
 import { getSupportRestrictionReason } from '@/lib/support';
 import { isAbsenceReason } from '@/lib/absence';
@@ -1295,4 +1295,69 @@ export async function updateTechnicianCode(technicianId: string, code: string) {
   });
 
   revalidateTechnicianViews();
+}
+
+/* Troca de regional (e cidade). Só supervisor (dos técnicos da regional dele)
+   e admin. Mexe no cadastro, então vale a partir de hoje: os planos de hoje em
+   diante são apagados e o técnico fica "preso" no lugar novo, sem a
+   sincronização do Hubsoft levá-lo de volta. Dupla movida inteira continua
+   dupla; técnico tirado de uma dupla sai dela. */
+export async function transferTechnicians(technicianIds: string[], cityId: string) {
+  const session = await getServerSession(authOptions);
+  const user = requireSupervisor(session);
+  const ids = Array.from(new Set(technicianIds));
+  if (ids.length === 0) return { regional: null, cityName: null };
+
+  const [technicians, city] = await Promise.all([
+    prisma.technician.findMany({
+      where: { id: { in: ids }, ...regionalWhere(getAccessibleRegionals(user)) },
+      select: { id: true, sharedCellId: true },
+    }),
+    prisma.city.findUnique({ where: { id: cityId }, select: { id: true, name: true, regional: true } }),
+  ]);
+  if (technicians.length !== ids.length) {
+    throw new Error('Você só pode transferir técnicos da sua regional');
+  }
+  if (!city) throw new Error('Cidade de destino não encontrada');
+
+  // Dupla: se nem todos da dupla vão juntos, quem vai sai da dupla.
+  const cellIds = Array.from(new Set(technicians.map((t) => t.sharedCellId).filter((id): id is string => Boolean(id))));
+  const cellMembers = cellIds.length
+    ? await prisma.technician.findMany({ where: { sharedCellId: { in: cellIds } }, select: { id: true, sharedCellId: true } })
+    : [];
+  const idSet = new Set(ids);
+  const wholeCells = new Set(
+    cellIds.filter((cell) => cellMembers.filter((m) => m.sharedCellId === cell).every((m) => idSet.has(m.id)))
+  );
+
+  // Quem fica sozinho numa dupla desfeita volta a ser card individual.
+  const leftAlone = cellIds
+    .filter((cell) => !wholeCells.has(cell))
+    .map((cell) => cellMembers.filter((m) => m.sharedCellId === cell && !idSet.has(m.id)))
+    .filter((rest) => rest.length === 1)
+    .map((rest) => rest[0].id);
+
+  const today = getTodayDateKey();
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.technicianDayPlan.deleteMany({ where: { technicianId: { in: ids }, dateKey: { gte: today } } }),
+    prisma.technician.updateMany({ where: { id: { in: leftAlone } }, data: { sharedCellId: null } }),
+    ...technicians.map((technician) =>
+      prisma.technician.update({
+        where: { id: technician.id },
+        data: {
+          regional: city.regional,
+          cityId: city.id,
+          supportCityId: null,
+          onLeave: false,
+          absenceReason: null,
+          placedManuallyAt: now,
+          sharedCellId: technician.sharedCellId && wholeCells.has(technician.sharedCellId) ? technician.sharedCellId : null,
+        },
+      })
+    ),
+  ]);
+
+  revalidateTechnicianViews();
+  return { regional: city.regional, cityName: city.name };
 }
