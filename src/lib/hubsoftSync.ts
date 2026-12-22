@@ -195,7 +195,6 @@ async function syncTechnicians(
 
   const updates: Prisma.PrismaPromise<unknown>[] = [];
   const toCreate: TechnicianStats[] = [];
-  const seenIds: string[] = [];
   let linked = 0;
 
   for (const stats of statsById.values()) {
@@ -236,8 +235,6 @@ async function syncTechnicians(
             data: { hubsoftName: tech.hubsoftName, ...flags, hubsoftSeenAt: now },
           })
         );
-      } else {
-        seenIds.push(current.id);
       }
       continue;
     }
@@ -269,9 +266,7 @@ async function syncTechnicians(
   for (let index = 0; index < updates.length; index += UPDATE_CHUNK) {
     await prisma.$transaction(updates.slice(index, index + UPDATE_CHUNK));
   }
-  if (seenIds.length > 0) {
-    await prisma.technician.updateMany({ where: { id: { in: seenIds } }, data: { hubsoftSeenAt: now } });
-  }
+  // Técnico sem mudança não é regravado (mesmo motivo das OS: cota do Neon).
 
   if (relocations.length > 0) {
     const cityByKey = await ensureCities(
@@ -594,9 +589,8 @@ async function syncOrders(
   for (let index = 0; index < updates.length; index += UPDATE_CHUNK) {
     await prisma.$transaction(updates.slice(index, index + UPDATE_CHUNK));
   }
-  if (unchangedIds.length > 0) {
-    await prisma.hubsoftOrder.updateMany({ where: { id: { in: unchangedIds } }, data: { lastSeenAt: now } });
-  }
+  // OS sem mudança não são regravadas: atualizar só o lastSeenAt reescrevia
+  // ~15 mil linhas a cada ciclo e estourou a cota do Neon (plano gratuito).
 
   // O JSON já aplica a retenção (finalizadas 48h, sem verificação 48h): o que
   // saiu dele sai do ISP também.
