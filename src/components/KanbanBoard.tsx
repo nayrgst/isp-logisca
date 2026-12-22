@@ -208,30 +208,36 @@ export function KanbanBoard({
     setCities(initialCities);
   }, [initialCities]);
 
+  // Atualização automática: a cada 15 s pergunta ao servidor se o quadro mudou
+  // (resposta de poucos bytes) e só então recarrega tudo. Recarregar o quadro
+  // inteiro a cada 15 s gastava ~600 MB/h de tráfego do banco por aba aberta.
   useEffect(() => {
-    const refresh = () => {
-      if (busyRef.current) return;
-      router.refresh();
-    };
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        refresh();
+    let lastVersion: string | null = null;
+    let checking = false;
+    const check = async () => {
+      if (busyRef.current || checking || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        const response = await fetch('/api/board/version', { cache: 'no-store' });
+        if (!response.ok) return;
+        const { version } = (await response.json()) as { version: string };
+        if (lastVersion !== null && version !== lastVersion && !busyRef.current) router.refresh();
+        lastVersion = version;
+      } catch {
+        // Sem rede: tenta de novo no próximo ciclo.
+      } finally {
+        checking = false;
       }
-    }, 15000);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        refresh();
-      }
     };
-
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', handleVisibility);
+    void check();
+    const interval = window.setInterval(check, 15000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
 
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
     };
   }, [router]);
 
