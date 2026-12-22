@@ -9,7 +9,7 @@ import {
   type Regional,
 } from '@/lib/regional';
 import type { HubsoftStageKey } from '@/lib/hubsoft/stages';
-import { resolveOrderLocation, splitCityLabel } from '@/lib/hubsoft/locations';
+import { dfColumnGroup, resolveOrderLocation, splitCityLabel } from '@/lib/hubsoft/locations';
 
 type Raw = Record<string, unknown>;
 
@@ -357,11 +357,20 @@ export function parseOrder(raw: Raw): ParsedOrder | null {
   };
 }
 
+/** Nome da coluna que junta bairros do DF ("Samambaia Sul" → "Samambaia",
+    "Taguatinga" → "Área Verde"); null se o nome já é a própria coluna. */
+export function groupedColumnName(columnName: string) {
+  const { name, uf } = splitCityLabel(columnName);
+  if (uf && uf !== 'DF') return null;
+  return dfColumnGroup(standardizeDfDistrict(name) ?? name) ?? dfColumnGroup(name);
+}
+
 /** Chave de coluna: "Goiânia" e "Goiânia/GO" são a mesma; "Riacho Fundo" e
-    "Riacho Fundo I" também (grafias do DF padronizadas). */
+    "Riacho Fundo I" também (grafias do DF padronizadas), e os bairros que
+    viram uma coluna só ("Samambaia Norte" = "Samambaia"). */
 export function columnKey(columnName: string) {
   const { name, uf } = splitCityLabel(columnName);
-  const base = !uf || uf === 'DF' ? standardizeDfDistrict(name) ?? name : name;
+  const base = !uf || uf === 'DF' ? groupedColumnName(columnName) ?? standardizeDfDistrict(name) ?? name : name;
   return normalizeKey(base).replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 

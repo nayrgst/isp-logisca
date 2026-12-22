@@ -86,8 +86,9 @@ export interface HubsoftOrderView {
 /* ---------- Tipo de OS → FIELD / DELIVERY ----------
    DELIVERY: instalação residencial e mudança de endereço.
    OPTIONAL: retirada/entrega de equipamento, retirada compulsória/antecipada,
-   tudo de rede neutra e remoção de lacre — o quadro deixa mostrar ou esconder.
-   FIELD: todo o resto (suporte, conexão, infra, liberação de porta…). */
+   retirada B2B, tudo de rede neutra, remoção de lacre e liberação de porta
+   (CTO) — o quadro deixa mostrar ou esconder.
+   FIELD: todo o resto (suporte, conexão, infra…). */
 export type OrderCategory = 'FIELD' | 'DELIVERY' | 'OPTIONAL';
 
 const DELIVERY_TYPES = ['INSTALACAO RESIDENCIAL', 'MUDANCA DE ENDERECO'];
@@ -96,8 +97,10 @@ const OPTIONAL_TYPES = [
   'ENTREGA DE EQUIPAMENTO',
   'RETIRADA COMPULSORIA',
   'RETIRADA ANTECIPADA',
+  'B2B - RETIRADA',
   'REDE NEUTRA',
   'LACRE',
+  'LIBERACAO DE PORTA',
 ];
 
 function typeKey(type: string) {

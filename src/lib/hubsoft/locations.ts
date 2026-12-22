@@ -15,10 +15,24 @@ export const DF_AREAS: Record<string, string[]> = {
     'Vicente Pires', 'Taguatinga', 'Ponte Alta', 'Candangolândia', 'Núcleo Bandeirante',
     // Águas Claras junto com ADE e Arniqueiras (uma coluna só).
     'Águas Claras', 'Arniqueiras', 'ADE',
+    // Colunas que juntam bairros (ver DF_COLUMN_GROUPS).
+    'Área Verde', 'Asa Sul', 'Asa Norte',
   ],
   // "Valparaiso-go" aparece às vezes como bairro do DF.
   DF03: ['Santa Maria', 'Serra Dourada', 'Valparaíso'],
   DF04: ['Sobradinho'],
+};
+
+/* Bairros do DF que viram uma coluna só no quadro (pedido da operação):
+   "Samambaia Norte" e "Samambaia Sul" ficam em "Samambaia"; a Área Verde
+   junta os bairros abaixo. O bairro de cada OS continua no endereço dela. */
+export const DF_COLUMN_GROUPS: Record<string, string[]> = {
+  Samambaia: ['Samambaia', 'Samambaia Norte', 'Samambaia Sul'],
+  'Área Verde': [
+    'Área Verde', 'Taguatinga', 'Taguatinga Norte', 'Taguatinga Sul', 'Águas Claras', 'ADE', 'Arniqueiras',
+    'Asa Sul', 'Asa Norte', 'Núcleo Bandeirante', 'Candangolândia', 'Vicente Pires',
+    'Guará', 'Guará I', 'Guará II', 'Guará 1', 'Guará 2', 'Riacho Fundo I', 'Riacho Fundo 1',
+  ],
 };
 
 export const CITIES: Record<string, string[]> = {
@@ -71,6 +85,17 @@ function buildIndex(table: Record<string, string[]>) {
 const DF_INDEX = buildIndex(DF_AREAS);
 const CITY_INDEX = buildIndex(CITIES);
 
+const DF_GROUP_BY_KEY = new Map(
+  Object.entries(DF_COLUMN_GROUPS).flatMap(([column, areas]) =>
+    areas.map((area) => [locationKey(area), column] as const)
+  )
+);
+
+/** Coluna que junta o bairro ("Samambaia Sul" → "Samambaia"); null se ele é coluna própria. */
+export function dfColumnGroup(area: string | null | undefined): string | null {
+  return area ? DF_GROUP_BY_KEY.get(locationKey(area)) ?? null : null;
+}
+
 /** Regional de um bairro/região do DF ("Samambaia Norte" → DF02). */
 export function regionalForDfArea(area: string | null | undefined): string | null {
   if (!area) return null;
@@ -117,7 +142,10 @@ export function resolveOrderLocation(info: { uf: string | null; cityName: string
   if (isSerraDourada) return { cityName: SERRA_DOURADA_COLUMN, regional: 'DF03' };
 
   if (!info.cityName) return { cityName: null, regional: null };
-  if (info.uf === 'DF') return { cityName: info.cityName, regional: regionalForDfArea(info.cityName) };
+  if (info.uf === 'DF') {
+    const column = dfColumnGroup(info.cityName) ?? info.cityName;
+    return { cityName: column, regional: regionalForDfArea(info.cityName) ?? regionalForDfArea(column) };
+  }
 
   const { name } = splitCityLabel(info.cityName);
   if (districtKey.includes('GIRASSOL')) return { cityName: info.cityName, regional: 'DF01' };

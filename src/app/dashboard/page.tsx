@@ -1,3 +1,4 @@
+import { isInfraCityName } from '@/lib/infra';
 import { prisma } from '@/lib/prisma';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { KanbanBoard } from '@/components/KanbanBoard';
@@ -96,6 +97,10 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
 
   const cityLookup = new Map(cities.map((city) => [city.id, city]));
   const planLookup = new Map(dayPlans.map((plan) => [plan.technicianId, plan]));
+  // Card INFRA de cada regional: técnico de infra aparece só nele.
+  const infraCityByRegional = new Map(
+    cities.filter((city) => isInfraCityName(city.name)).map((city) => [city.regional, city.id] as const)
+  );
 
   const mergedTechnicians: TechnicianWithCity[] = technicians.map((technician) => {
     const shouldUsePlan = dailySchedule.enabled;
@@ -105,8 +110,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     const dayState = plan ?? getUnplannedDayState(technician, selectedDate);
     // Cidade que não existe mais (apagada) deixaria o técnico fora de todas as
     // colunas; nesse caso ele aparece nos ausentes para poder ser realocado.
+    const infraCityId = technician.hasInfra ? infraCityByRegional.get(technician.regional) : undefined;
     const resolvedCityId =
-      dayState.cityId && cityLookup.has(dayState.cityId) ? dayState.cityId : null;
+      infraCityId && !dayState.onLeave
+        ? infraCityId
+        : dayState.cityId && cityLookup.has(dayState.cityId)
+          ? dayState.cityId
+          : null;
     const resolvedSupportCityId = dayState.supportCityId;
     const resolvedOnLeave = dayState.onLeave || !resolvedCityId;
 

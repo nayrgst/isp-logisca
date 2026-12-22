@@ -15,8 +15,10 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { createInternalTechnicianCode } from '@/lib/technician';
 import { NO_REGIONAL, isValidRegionalCode } from '@/lib/regional';
+import { INFRA_COLUMN, isInfraCityName } from '@/lib/infra';
 import {
   columnKey,
+  groupedColumnName,
   hashOrder,
   normalizeKey,
   parseOrder,
@@ -176,7 +178,15 @@ async function syncTechnicians(
       hasInfra: true, hasIrr: true, hasClt: true, hasTer: true, source: true, cityId: true,
       placedManuallyAt: true },
   });
-  const cityRows = await prisma.city.findMany({ select: { id: true, name: true, regional: true } });
+  // Técnico de infra vai sempre para o card INFRA da regional dele.
+  const infraCityByRegional = await ensureInfraCities(
+    Array.from(statsById.values())
+      .filter(({ tech }) => tech.hasInfra && isValidRegionalCode(tech.regional))
+      .map(({ tech }) => tech.regional)
+  );
+  const cityRows = (await prisma.city.findMany({ select: { id: true, name: true, regional: true } })).filter(
+    (city) => !isInfraCityName(city.name)
+  );
   const cityRegionalById = new Map(cityRows.map((city) => [city.id, city.regional] as const));
   const cityKeyById = new Map(cityRows.map((city) => [city.id, columnKey(city.name)] as const));
   const cityRegionalByKey = new Map(cityRows.map((city) => [columnKey(city.name), city.regional] as const));
@@ -205,6 +215,7 @@ async function syncTechnicians(
   // regional dele (aparece no card Ausente dela).
   const relocations: Array<{ id: string; place: { name: string; uf: string | null } }> = [];
   const unplaced: Array<{ id: string; regional: string }> = [];
+  const infraMoves: Array<{ id: string; cityId: string; regional: string }> = [];
   const byHubsoftId = new Map(
     existing.filter((t) => t.hubsoftId !== null).map((t) => [t.hubsoftId as number, t])
   );
@@ -227,7 +238,10 @@ async function syncTechnicians(
       const strict = isValidRegionalCode(own);
       const cityRegional = current.cityId ? cityRegionalById.get(current.cityId) ?? null : null;
       const outsideOwn = strict && (current.cityId !== null ? cityRegional !== own : current.regional !== own);
-      if (resetIds.has(current.id)) {
+      const infraCityId = tech.hasInfra ? infraCityByRegional.get(own) : undefined;
+      if (infraCityId) {
+        if (current.cityId !== infraCityId) infraMoves.push({ id: current.id, cityId: infraCityId, regional: own });
+      } else if (resetIds.has(current.id)) {
         const place = ownPlace(stats, Boolean(current.cityId) && !outsideOwn);
         if (place && (!current.cityId || cityKeyById.get(current.cityId) !== columnKey(place.name))) {
           relocations.push({ id: current.id, place });
@@ -309,6 +323,15 @@ async function syncTechnicians(
     }
   }
 
+  if (infraMoves.length > 0) {
+    const ops = infraMoves.map(({ id, cityId, regional }) =>
+      prisma.technician.update({ where: { id }, data: { cityId, regional, sharedCellId: null, order: 5000 } })
+    );
+    for (let index = 0; index < ops.length; index += UPDATE_CHUNK) {
+      await prisma.$transaction(ops.slice(index, index + UPDATE_CHUNK));
+    }
+  }
+
   if (relocations.length > 0) {
     const cityByKey = await ensureCities(
       relocations
@@ -341,7 +364,12 @@ async function syncTechnicians(
     // Coluna inicial = cidade onde está a maioria das OS ativas (ou de
     // qualquer OS). Depois disso a lotação é do quadro: a sincronização não
     // move ninguém de novo.
-    const placement = new Map(toCreate.map((stats) => [stats.tech.hubsoftId, ownPlace(stats)]));
+    const placement = new Map(
+      toCreate.map((stats) => [
+        stats.tech.hubsoftId,
+        stats.tech.hasInfra && infraCityByRegional.has(stats.tech.regional) ? null : ownPlace(stats),
+      ])
+    );
     const cityByKey = await ensureCities(
       toCreate
         .map((stats) => placement.get(stats.tech.hubsoftId))
@@ -359,7 +387,12 @@ async function syncTechnicians(
     const data: Prisma.TechnicianCreateManyInput[] = toCreate.map((stats) => {
       const { tech } = stats;
       const place = placement.get(tech.hubsoftId);
-      const city = place ? cityByKey.get(columnKey(place.name)) ?? null : null;
+      const infraCityId = tech.hasInfra ? infraCityByRegional.get(tech.regional) : undefined;
+      const city = infraCityId
+        ? { id: infraCityId, regional: tech.regional }
+        : place
+          ? cityByKey.get(columnKey(place.name)) ?? null
+          : null;
       // Coluna sempre da regional do cadastro (ownPlace); sem coluna, a do nome.
       const regional = city?.regional ?? tech.regional;
       const cityId = city?.id ?? null;
@@ -389,7 +422,7 @@ async function syncTechnicians(
     created = result.count;
   }
 
-  return { created, linked, updated: updates.length - linked, relocated: relocations.length };
+  return { created, linked, updated: updates.length - linked, relocated: relocations.length + infraMoves.length };
 }
 
 /* ---------- Colunas (cidades) ---------- */
@@ -415,6 +448,30 @@ function columnRegional(info: ColumnInfo | undefined) {
     }
   }
   return best;
+}
+
+/** Card INFRA de cada regional (cria o que faltar). Fica fora das chaves de
+    coluna: tem um por regional, com o mesmo nome. */
+async function ensureInfraCities(regionals: string[]) {
+  const wanted = Array.from(new Set(regionals));
+  if (wanted.length === 0) return new Map<string, string>();
+  const existing = await prisma.city.findMany({
+    where: { regional: { in: wanted } },
+    select: { id: true, name: true, regional: true },
+  });
+  const byRegional = new Map(
+    existing.filter((city) => isInfraCityName(city.name)).map((city) => [city.regional, city.id] as const)
+  );
+  const missing = wanted.filter((regional) => !byRegional.has(regional));
+  if (missing.length > 0) {
+    const created = await prisma.city.createManyAndReturn({
+      data: missing.map((regional) => ({ name: INFRA_COLUMN, regional, source: 'HUBSOFT', order: 999 })),
+      skipDuplicates: true,
+      select: { id: true, regional: true },
+    });
+    for (const city of created) byRegional.set(city.regional, city.id);
+  }
+  return byRegional;
 }
 
 /** Colunas criadas para técnicos novos. Uma coluna por lugar, em qualquer regional. */
@@ -472,6 +529,7 @@ async function reconcileCities(columns: Map<string, ColumnInfo>) {
   }
   const groups = new Map<string, typeof cities>();
   for (const city of cities) {
+    if (isInfraCityName(city.name)) continue; // um por regional, de propósito
     const key = columnKey(city.name);
     groups.set(key, [...(groups.get(key) ?? []), city]);
   }
@@ -491,7 +549,10 @@ async function reconcileCities(columns: Map<string, ColumnInfo>) {
       columnRegional(columns.get(key)) ??
       group[0].regional;
 
+    // Bairros que viram uma coluna só ("Samambaia Sul" → "Samambaia").
+    const groupName = groupedColumnName(group[0].name);
     const canonical =
+      (groupName ? group.find((city) => city.regional === target && city.name === groupName) : undefined) ??
       group.find((city) => city.regional === target && city.source !== 'HUBSOFT') ??
       group.find((city) => city.regional === target) ??
       manual[0] ??
@@ -499,7 +560,8 @@ async function reconcileCities(columns: Map<string, ColumnInfo>) {
     const duplicates = group.filter((city) => city.id !== canonical.id);
     const staffRegionals = regionalsByCity.get(canonical.id);
     const staffOk = !staffRegionals || (staffRegionals.size === 1 && staffRegionals.has(target));
-    if (duplicates.length === 0 && canonical.regional === target && staffOk) continue;
+    const rename = groupName && canonical.name !== groupName ? groupName : null;
+    if (duplicates.length === 0 && canonical.regional === target && staffOk && !rename) continue;
 
     const operations: Prisma.PrismaPromise<unknown>[] = [];
     for (const duplicate of duplicates) {
@@ -514,9 +576,11 @@ async function reconcileCities(columns: Map<string, ColumnInfo>) {
         prisma.city.delete({ where: { id: duplicate.id } })
       );
     }
-    if (canonical.regional !== target) {
-      operations.push(prisma.city.update({ where: { id: canonical.id }, data: { regional: target } }));
-      retagged++;
+    if (canonical.regional !== target || rename) {
+      operations.push(
+        prisma.city.update({ where: { id: canonical.id }, data: { regional: target, ...(rename ? { name: rename } : {}) } })
+      );
+      if (canonical.regional !== target) retagged++;
     }
     operations.push(
       prisma.technician.updateMany({

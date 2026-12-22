@@ -1,5 +1,6 @@
 'use client';
 
+import { isInfraCityName } from '@/lib/infra';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useTransition } from 'react';
 import {
   closestCenter,
@@ -322,7 +323,9 @@ export function KanbanBoard({
         );
         // Sem OS na carga: sai da coluna da cidade e aparece no card do fim
         // da regional (o de Ausentes). Só na tela: a lotação não muda.
-        const idleCells = city.isVirtual ? [] : visibleCells.filter(isIdleHubsoftCell);
+        // O card INFRA fica com todos os de infra, com ou sem OS.
+        const idleCells =
+          city.isVirtual || isInfraCityName(city.name) ? [] : visibleCells.filter(isIdleHubsoftCell);
 
         return {
           city,
@@ -1080,7 +1083,7 @@ export function KanbanBoard({
           type="button"
           onClick={() => setOptionalMode(showOptional ? 'hide' : 'show')}
           aria-pressed={showOptional}
-          title="Retirada de equipamento, entrega de equipamento, retirada compulsória, retirada antecipada, rede neutra e remoção de lacre"
+          title="Retirada de equipamento, entrega de equipamento, retirada compulsória, retirada antecipada, retirada B2B, rede neutra, remoção de lacre e liberação de porta (CTO)"
           className={`whitespace-nowrap rounded-control border px-2.5 py-1.5 text-xs transition-colors duration-150 ${
             showOptional
               ? 'border-brand/60 bg-brand/10 text-brand-strong'
