@@ -81,7 +81,7 @@ export interface HubsoftOrderView {
   category: OrderCategory;
   /** Reagendada a partir do dia do quadro: nova data (YYYY-MM-DD) ou null (sem data). */
   rescheduledTo?: string | null;
-  /** Passou deste técnico para outro (nomes de quem ficou com ela). Não conta na carga. */
+  /** Passou deste técnico para outro (nomes de quem ficou com ela). Continua na carga dele. */
   transferredTo?: string[] | null;
   /** OS que o supervisor tirou da carga do técnico (vai para a fila sem técnico). */
   removedFrom?: { technicianHubsoftIds: number[]; names: string[]; by: string } | null;
@@ -156,7 +156,7 @@ export function countDayLoad(
 ) {
   const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
   for (const order of orders) {
-    if (order.stage === 'REAGENDADA' || order.transferredTo) continue;
+    if (order.stage === 'REAGENDADA') continue;
     const kind = classifyLoad(order.type);
     if (kind === 'PICKUP') load.pickup++;
     else if (kind === 'DOOR') load.door++;
@@ -172,7 +172,7 @@ export interface HubsoftCounts {
   reserved: number;
   notStarted: number;
   rescheduled: number;
-  /** OS pendentes que foram para outro técnico (fora da carga). */
+  /** OS pendentes que foram para outro técnico (continuam na carga dele, com ⇄). */
   transferred: number;
   finished: number;
 }
@@ -185,7 +185,7 @@ export function countOrders(orders: Array<Pick<HubsoftOrderView, 'stage' | 'tran
   const counts = emptyCounts();
   for (const order of orders) {
     if (order.transferredTo) counts.transferred++;
-    else if (order.stage === 'EM_EXECUCAO') counts.executing++;
+    if (order.stage === 'EM_EXECUCAO') counts.executing++;
     else if (order.stage === 'RESERVADA') counts.reserved++;
     else if (order.stage === 'NAO_EXECUTADA') counts.notStarted++;
     else if (order.stage === 'REAGENDADA') counts.rescheduled++;

@@ -61,9 +61,9 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
         {counts.transferred > 0 && (
           <span
             className="tabular rounded-control border border-line-strong bg-surface px-1.5 font-medium text-ink-muted"
-            title="OS pendentes que passaram para outro técnico (não contam na carga)"
+            title="OS pendentes que passaram para outro técnico (continuam somando na carga)"
           >
-            Transferidas: {counts.transferred}
+            ⇄ Transferidas: {counts.transferred}
           </span>
         )}
       </div>

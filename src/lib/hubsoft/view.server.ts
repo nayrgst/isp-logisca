@@ -187,7 +187,7 @@ export async function addRescheduledFromDate(
 }
 
 /* OS pendentes que passaram do técnico para outro no dia do quadro: ficam na
-   lista de quem saiu, marcadas como transferidas (não contam na carga dele). */
+   lista e na carga de quem saiu, marcadas com ⇄ (transferida). */
 export async function addTransfersForDate(
   byTechnician: Map<number, HubsoftOrderView[]>,
   selectedDate: string,

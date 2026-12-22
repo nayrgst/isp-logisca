@@ -92,13 +92,17 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
           <span className={`relative inline-flex h-2 w-2 rounded-full ${tone.dot}`} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[11px] text-ink">{order.address ?? 'Sem endereço'}</span>
-          <span className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-ink-subtle">
-            {order.transferredTo ? (
-              <span className="font-medium text-ink-muted">Transferida</span>
-            ) : (
-              <span className={`font-medium ${tone.text}`}>{STAGE_SHORT_LABELS[order.stage]}</span>
+          <span className="block truncate text-[11px] text-ink">
+            {order.transferredTo && (
+              <span className="mr-1 font-semibold text-ink-muted" title="Transferida para outro técnico" aria-label="Transferida">
+                ⇄
+              </span>
             )}
+            {order.address ?? 'Sem endereço'}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-ink-subtle">
+            <span className={`font-medium ${tone.text}`}>{STAGE_SHORT_LABELS[order.stage]}</span>
+            {order.transferredTo && <span className="text-ink-muted">· transferida</span>}
             {timeLabel && <span className="tabular">· {timeLabel}</span>}
             {isLongExecution && <span className="font-semibold text-danger">· +2h30 em execução</span>}
           </span>
