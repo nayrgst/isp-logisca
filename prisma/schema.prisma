@@ -246,3 +246,34 @@ model HubsoftLoadRemoval {
   @@index([technicianHubsoftId])
   @@map("hubsoft_load_removals")
 }
+
+/// OS aberta que saiu de um dia (reagendada para outra data ou sem data).
+/// Guarda o dia de origem e quem estava com ela: o quadro desse dia mostra a
+/// quantidade de reagendadas de cada técnico.
+model HubsoftReschedule {
+  id                   String   @id @default(cuid())
+  orderId              Int
+  dateKey              String // dia de onde a OS saiu (YYYY-MM-DD)
+  toDateKey            String? // nova data (null: aguardando agendamento sem data)
+  technicianHubsoftIds Int[]    @default([])
+  createdAt            DateTime @default(now())
+
+  @@unique([orderId, dateKey])
+  @@index([dateKey])
+  @@map("hubsoft_reschedules")
+}
+
+/// OS pendente que passou de um técnico para outro. O técnico de origem
+/// continua vendo a OS no dia, marcada como transferida (não conta na carga).
+model HubsoftTransfer {
+  id            String   @id @default(cuid())
+  orderId       Int
+  fromHubsoftId Int // técnico que estava com a OS
+  toHubsoftIds  Int[]    @default([]) // quem ficou com ela
+  dateKey       String // dia da carga em que aconteceu (YYYY-MM-DD)
+  createdAt     DateTime @default(now())
+
+  @@unique([orderId, fromHubsoftId, dateKey])
+  @@index([dateKey])
+  @@map("hubsoft_transfers")
+}

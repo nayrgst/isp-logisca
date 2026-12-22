@@ -58,6 +58,14 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
             Reagendadas: {counts.rescheduled}
           </span>
         )}
+        {counts.transferred > 0 && (
+          <span
+            className="tabular rounded-control border border-line-strong bg-surface px-1.5 font-medium text-ink-muted"
+            title="OS pendentes que passaram para outro técnico (não contam na carga)"
+          >
+            Transferidas: {counts.transferred}
+          </span>
+        )}
       </div>
 
       <div className="mt-1 flex items-center gap-2">

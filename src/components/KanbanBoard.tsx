@@ -145,6 +145,8 @@ export function KanbanBoard({
   const [ufView, setUfView] = useStoredState<UfView>(UF_VIEW_STORAGE_KEY, 'ALL', parseUfView);
   const [activeCell, setActiveCell] = useState<TechnicianCell | null>(null);
   const [isPending, startTransition] = useTransition();
+  // Troca de data: mostra "Carregando…" na hora, enquanto o servidor monta o dia.
+  const [isChangingDate, startDateTransition] = useTransition();
   const [isRestoring, setIsRestoring] = useState(false);
   const { showToast } = useToast();
   const askConfirm = useConfirm();
@@ -1037,7 +1039,7 @@ export function KanbanBoard({
   function handleSelectScheduleDate(dateKey: string) {
     const nextParams = new URLSearchParams(searchParams.toString());
     nextParams.set('date', dateKey);
-    router.push(`${pathname}?${nextParams.toString()}`);
+    startDateTransition(() => router.push(`${pathname}?${nextParams.toString()}`));
   }
 
   return (
@@ -1263,7 +1265,12 @@ export function KanbanBoard({
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
         <div className="ml-auto">
-          {isPending ? (
+          {isChangingDate ? (
+            <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">
+              <Spinner className="h-3.5 w-3.5" />
+              Carregando o dia…
+            </span>
+          ) : isPending ? (
             <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">
               <Spinner className="h-3.5 w-3.5" />
               Salvando…
@@ -1279,7 +1286,10 @@ export function KanbanBoard({
         </div>
       </div>
 
-      <div className={`min-h-0 flex-1 ${isGrouped ? 'overflow-y-auto overflow-x-hidden' : 'overflow-x-auto'}`}>
+      <div
+        aria-busy={isChangingDate}
+        className={`min-h-0 flex-1 transition-opacity ${isChangingDate ? 'pointer-events-none opacity-50' : ''} ${isGrouped ? 'overflow-y-auto overflow-x-hidden' : 'overflow-x-auto'}`}
+      >
         <BoardActionsContext.Provider value={boardActions}>
           {/* `id` fixo: sem ele o dnd-kit numera os ids de acessibilidade
               com um contador que difere entre servidor e navegador (aviso

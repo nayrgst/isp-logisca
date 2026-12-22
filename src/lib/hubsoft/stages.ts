@@ -79,6 +79,10 @@ export interface HubsoftOrderView {
   fromLastTechnician: boolean;
   /** FIELD, DELIVERY ou OPTIONAL (retiradas/entregas/rede neutra/lacre). */
   category: OrderCategory;
+  /** Reagendada a partir do dia do quadro: nova data (YYYY-MM-DD) ou null (sem data). */
+  rescheduledTo?: string | null;
+  /** Passou deste técnico para outro (nomes de quem ficou com ela). Não conta na carga. */
+  transferredTo?: string[] | null;
   /** OS que o supervisor tirou da carga do técnico (vai para a fila sem técnico). */
   removedFrom?: { technicianHubsoftIds: number[]; names: string[]; by: string } | null;
 }
@@ -147,12 +151,12 @@ export function classifyLoad(type: string | null | undefined): LoadKind {
    Retirada e Lib. porta contam sempre, mesmo com a lista das opcionais
    oculta: a chave do quadro só esconde essas OS da lista. */
 export function countDayLoad(
-  orders: Array<Pick<HubsoftOrderView, 'stage' | 'category' | 'type'>>,
+  orders: Array<Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'transferredTo'>>,
   showOptional: boolean
 ) {
   const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
   for (const order of orders) {
-    if (order.stage === 'REAGENDADA') continue;
+    if (order.stage === 'REAGENDADA' || order.transferredTo) continue;
     const kind = classifyLoad(order.type);
     if (kind === 'PICKUP') load.pickup++;
     else if (kind === 'DOOR') load.door++;
@@ -168,17 +172,20 @@ export interface HubsoftCounts {
   reserved: number;
   notStarted: number;
   rescheduled: number;
+  /** OS pendentes que foram para outro técnico (fora da carga). */
+  transferred: number;
   finished: number;
 }
 
 export function emptyCounts(): HubsoftCounts {
-  return { pending: 0, executing: 0, reserved: 0, notStarted: 0, rescheduled: 0, finished: 0 };
+  return { pending: 0, executing: 0, reserved: 0, notStarted: 0, rescheduled: 0, transferred: 0, finished: 0 };
 }
 
-export function countOrders(orders: Array<Pick<HubsoftOrderView, 'stage'>>): HubsoftCounts {
+export function countOrders(orders: Array<Pick<HubsoftOrderView, 'stage' | 'transferredTo'>>): HubsoftCounts {
   const counts = emptyCounts();
   for (const order of orders) {
-    if (order.stage === 'EM_EXECUCAO') counts.executing++;
+    if (order.transferredTo) counts.transferred++;
+    else if (order.stage === 'EM_EXECUCAO') counts.executing++;
     else if (order.stage === 'RESERVADA') counts.reserved++;
     else if (order.stage === 'NAO_EXECUTADA') counts.notStarted++;
     else if (order.stage === 'REAGENDADA') counts.rescheduled++;
@@ -191,7 +198,14 @@ export function countOrders(orders: Array<Pick<HubsoftOrderView, 'stage'>>): Hub
 /** Junta as OS de vários técnicos (dupla) sem contar a mesma OS duas vezes. */
 export function mergeOrders(lists: Array<HubsoftOrderView[] | undefined>) {
   const byId = new Map<number, HubsoftOrderView>();
-  for (const list of lists) for (const order of list ?? []) byId.set(order.id, order);
+  for (const list of lists) {
+    for (const order of list ?? []) {
+      // A mesma OS transferida (de quem saiu) e na carga de quem ficou: vale a da carga.
+      const current = byId.get(order.id);
+      if (current && !current.transferredTo && order.transferredTo) continue;
+      byId.set(order.id, order);
+    }
+  }
   return Array.from(byId.values());
 }
 

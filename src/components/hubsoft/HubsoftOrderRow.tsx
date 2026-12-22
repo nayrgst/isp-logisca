@@ -94,7 +94,11 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[11px] text-ink">{order.address ?? 'Sem endereço'}</span>
           <span className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-ink-subtle">
-            <span className={`font-medium ${tone.text}`}>{STAGE_SHORT_LABELS[order.stage]}</span>
+            {order.transferredTo ? (
+              <span className="font-medium text-ink-muted">Transferida</span>
+            ) : (
+              <span className={`font-medium ${tone.text}`}>{STAGE_SHORT_LABELS[order.stage]}</span>
+            )}
             {timeLabel && <span className="tabular">· {timeLabel}</span>}
             {isLongExecution && <span className="font-semibold text-danger">· +2h30 em execução</span>}
           </span>
@@ -135,6 +139,16 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
           {order.reference && order.reference !== order.address && (
             <p className="line-clamp-2">
               <span className="text-ink-subtle">Ref.:</span> {order.reference}
+            </p>
+          )}
+          {order.transferredTo && order.transferredTo.length > 0 && (
+            <p className="text-ink-muted">Transferida para {order.transferredTo.join(' e ')}.</p>
+          )}
+          {order.rescheduledTo !== undefined && (
+            <p className="text-absent">
+              {order.rescheduledTo
+                ? `Reagendada para ${order.rescheduledTo.split('-').reverse().slice(0, 2).join('/')}.`
+                : 'Reagendada, aguardando nova data.'}
             </p>
           )}
           {order.stage === 'FINALIZADA' && order.closureReason && (

@@ -12,6 +12,8 @@ import {
   applyLoadRemovals,
   buildTechnicianHubsoft,
   groupOrdersByTechnician,
+  addRescheduledFromDate,
+  addTransfersForDate,
   loadHubsoftOrdersForDate,
 } from '@/lib/hubsoft/view.server';
 
@@ -78,6 +80,22 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
 
   const { byTechnician: hubsoftByTechnician, unassigned: unassignedOrders } =
     groupOrdersByTechnician(hubsoftOrders);
+  const scopeHubsoftIds = technicians
+    .map((technician) => technician.hubsoftId)
+    .filter((id): id is number => id !== null);
+  // Nome de quem ficou com a OS transferida (pode ser de outra regional).
+  const transferNames = new Map(
+    (
+      await prisma.technician.findMany({
+        where: { hubsoftId: { not: null } },
+        select: { hubsoftId: true, name: true },
+      })
+    ).map((technician) => [technician.hubsoftId as number, technician.name])
+  );
+  await Promise.all([
+    addRescheduledFromDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds),
+    addTransfersForDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds, transferNames),
+  ]);
   applyLoadRemovals(
     hubsoftByTechnician,
     unassignedOrders,

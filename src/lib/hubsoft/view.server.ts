@@ -151,6 +151,77 @@ export function applyLoadRemovals(
   }
 }
 
+/* OS que saíram do dia do quadro (o Hubsoft trocou a data): entram na lista
+   de cada técnico que estava com elas como "Reagendada", com a nova data.
+   Não contam na carga do dia. */
+export async function addRescheduledFromDate(
+  byTechnician: Map<number, HubsoftOrderView[]>,
+  selectedDate: string,
+  hubsoftIds: number[]
+) {
+  if (hubsoftIds.length === 0) return;
+  const records = await prisma.hubsoftReschedule.findMany({
+    where: { dateKey: selectedDate, technicianHubsoftIds: { hasSome: hubsoftIds } },
+    select: { orderId: true, toDateKey: true, technicianHubsoftIds: true },
+  });
+  if (records.length === 0) return;
+  const rows = await prisma.hubsoftOrder.findMany({
+    where: { id: { in: records.map((record) => record.orderId) } },
+    select: ORDER_SELECT,
+  });
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const wanted = new Set(hubsoftIds);
+
+  for (const record of records) {
+    const row = rowById.get(record.orderId);
+    if (!row) continue;
+    const view: HubsoftOrderView = { ...toOrderView(row), stage: 'REAGENDADA', rescheduledTo: record.toDateKey };
+    for (const hubsoftId of record.technicianHubsoftIds) {
+      if (!wanted.has(hubsoftId)) continue;
+      const list = byTechnician.get(hubsoftId) ?? [];
+      if (list.some((order) => order.id === row.id)) continue;
+      list.push(view);
+      byTechnician.set(hubsoftId, list);
+    }
+  }
+}
+
+/* OS pendentes que passaram do técnico para outro no dia do quadro: ficam na
+   lista de quem saiu, marcadas como transferidas (não contam na carga dele). */
+export async function addTransfersForDate(
+  byTechnician: Map<number, HubsoftOrderView[]>,
+  selectedDate: string,
+  hubsoftIds: number[],
+  nameByHubsoftId: Map<number, string>
+) {
+  if (hubsoftIds.length === 0) return;
+  const records = await prisma.hubsoftTransfer.findMany({
+    where: { dateKey: selectedDate, fromHubsoftId: { in: hubsoftIds } },
+    select: { orderId: true, fromHubsoftId: true, toHubsoftIds: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (records.length === 0) return;
+  const rows = await prisma.hubsoftOrder.findMany({
+    where: { id: { in: Array.from(new Set(records.map((record) => record.orderId))) } },
+    select: ORDER_SELECT,
+  });
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+
+  for (const record of records) {
+    const row = rowById.get(record.orderId);
+    if (!row) continue;
+    const list = byTechnician.get(record.fromHubsoftId) ?? [];
+    // Voltou para ele (ou já está na lista): não marca como transferida.
+    if (list.some((order) => order.id === row.id)) continue;
+    const holders = row.assignedHubsoftIds.length > 0 ? row.assignedHubsoftIds : record.toHubsoftIds;
+    list.push({
+      ...toOrderView(row),
+      transferredTo: holders.map((id) => nameByHubsoftId.get(id) ?? `técnico ${id}`),
+    });
+    byTechnician.set(record.fromHubsoftId, list);
+  }
+}
+
 export function buildTechnicianHubsoft(orders: HubsoftOrderView[] | undefined) {
   const list = sortOrders(orders ?? []);
   return { orders: list, counts: countOrders(list) };

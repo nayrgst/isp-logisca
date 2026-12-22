@@ -607,13 +607,17 @@ async function syncOrders(
   now: Date
 ) {
   const existing = await prisma.hubsoftOrder.findMany({
-    select: { id: true, contentHash: true, lastTechnicianIds: true, stage: true },
+    select: { id: true, contentHash: true, lastTechnicianIds: true, assignedHubsoftIds: true, stage: true,
+      status: true, scheduledDateKey: true, technicianHubsoftIds: true },
   });
+  const todayKey = getTodayDateKey();
   const existingById = new Map(existing.map((order) => [order.id, order]));
 
   const toCreate: Prisma.HubsoftOrderCreateManyInput[] = [];
   const updates: Prisma.PrismaPromise<unknown>[] = [];
   const unchangedIds: number[] = [];
+  const reschedules: Prisma.HubsoftRescheduleCreateManyInput[] = [];
+  const transfers: Prisma.HubsoftTransferCreateManyInput[] = [];
   let rescheduledWithoutTech = 0;
 
   for (const order of orders) {
@@ -669,6 +673,35 @@ async function syncOrders(
       lastSeenAt: now,
     };
 
+    // OS aberta que foi adiada: guarda o dia de onde saiu e quem estava com
+    // ela (o Hubsoft troca a data e ela sumiria do quadro daquele dia).
+    if (
+      previous?.scheduledDateKey &&
+      previous.status !== 'finalizado' &&
+      order.status !== 'finalizado' &&
+      // Adiada (data maior) ou sem data; antecipar não é reagendar.
+      (!order.scheduledDateKey || order.scheduledDateKey > previous.scheduledDateKey) &&
+      previous.assignedHubsoftIds.length > 0
+    ) {
+      reschedules.push({
+        orderId: order.id,
+        dateKey: previous.scheduledDateKey,
+        toDateKey: order.scheduledDateKey,
+        technicianHubsoftIds: previous.assignedHubsoftIds,
+      });
+    }
+
+    // OS pendente que passou para outro técnico: quem saiu continua vendo a OS
+    // no dia da carga (hoje, se ela já estava atrasada; senão, o dia dela).
+    if (previous?.status === 'pendente' && order.status === 'pendente' && current.length > 0) {
+      const leavers = previous.technicianHubsoftIds.filter((id) => !current.includes(id));
+      const scheduled = previous.scheduledDateKey ?? todayKey;
+      const dateKey = scheduled > todayKey ? scheduled : todayKey;
+      for (const fromHubsoftId of leavers) {
+        transfers.push({ orderId: order.id, fromHubsoftId, toHubsoftIds: current, dateKey });
+      }
+    }
+
     if (!previous) {
       toCreate.push({ id: order.id, ...data, firstSeenAt: now, stageChangedAt: now });
     } else {
@@ -689,6 +722,16 @@ async function syncOrders(
   for (let index = 0; index < updates.length; index += UPDATE_CHUNK) {
     await prisma.$transaction(updates.slice(index, index + UPDATE_CHUNK));
   }
+  if (reschedules.length > 0) {
+    await prisma.hubsoftReschedule.createMany({ data: reschedules, skipDuplicates: true });
+  }
+  if (transfers.length > 0) {
+    await prisma.hubsoftTransfer.createMany({ data: transfers, skipDuplicates: true });
+  }
+  // Histórico de reagendadas e transferidas: o mesmo período que o coletor consulta.
+  const historyLimit = new Date(now.getTime() - RESCHEDULE_RETENTION_MS);
+  await prisma.hubsoftReschedule.deleteMany({ where: { createdAt: { lt: historyLimit } } });
+  await prisma.hubsoftTransfer.deleteMany({ where: { createdAt: { lt: historyLimit } } });
   // OS sem mudança não são regravadas: atualizar só o lastSeenAt reescrevia
   // ~15 mil linhas a cada ciclo e estourou a cota do Neon (plano gratuito).
 
@@ -703,8 +746,12 @@ async function syncOrders(
     unchanged: unchangedIds.length,
     removed: removed.count,
     rescheduledWithoutTech,
+    rescheduledFromDay: reschedules.length,
+    transferred: transfers.length,
   };
 }
+
+const RESCHEDULE_RETENTION_MS = 15 * 24 * 60 * 60 * 1000;
 
 /* ---------- Sincronização completa ---------- */
 
