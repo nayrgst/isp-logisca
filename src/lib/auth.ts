@@ -50,8 +50,11 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Senha', type: 'password' },
       },
       async authorize(credentials) {
-        const email = credentials?.email?.trim();
-        if (!email || !credentials?.password) return null;
+        // Espaços não contam: quem cola o login/senha costuma levar um espaço
+        // junto (no começo, no fim ou no meio) e o acesso era negado.
+        const email = credentials?.email?.replace(/\s+/g, '');
+        const password = credentials?.password?.replace(/\s+/g, '');
+        if (!email || !password) return null;
 
         // Sem diferenciar maiúsculas: o celular costuma capitalizar a 1ª letra
         // do email e o login falhava com "Email ou senha inválidos".
@@ -61,7 +64,11 @@ export const authOptions: NextAuthOptions = {
 
         if (!user) return null;
 
-        const isValid = await bcrypt.compare(credentials.password, user.password);
+        // Senha sem espaços; se não bater, tenta como foi digitada (senha antiga
+        // cadastrada com espaço no meio continua valendo).
+        const isValid =
+          (await bcrypt.compare(password, user.password)) ||
+          (password !== credentials!.password && (await bcrypt.compare(credentials!.password, user.password)));
         if (!isValid) return null;
 
         return {
