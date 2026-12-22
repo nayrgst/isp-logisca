@@ -117,6 +117,17 @@ export function doesTechnicianMatchProfile(
   return true;
 }
 
+/** Texto da busca sem acento e sem maiúscula ("Ceilândia" = "ceilandia"). */
+export function normalizeSearchText(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+/** A busca bate com o nome da cidade (sem a regional: "Gama · DF02" → "Gama")? */
+export function doesCityMatchSearch(cityName: string, search: string) {
+  const normalizedSearch = normalizeSearchText(search);
+  return Boolean(normalizedSearch) && normalizeSearchText(cityName.split(' · ')[0]).includes(normalizedSearch);
+}
+
 export function doesTechnicianMatchFilters(technician: TechnicianWithCity, filters: BoardFilters) {
   if (!doesTechnicianMatchProfile(technician, filters.area, filters.bond)) return false;
 
@@ -124,13 +135,13 @@ export function doesTechnicianMatchFilters(technician: TechnicianWithCity, filte
     if (!technician.hubsoft || !matchesStatusFilter(technician.hubsoft.counts, filters.status)) return false;
   }
 
-  const normalizedSearch = filters.search.trim().toLowerCase();
+  const normalizedSearch = normalizeSearchText(filters.search);
   if (!normalizedSearch) return true;
 
   return (
-    technician.name.toLowerCase().includes(normalizedSearch) ||
-    technician.code.toLowerCase().includes(normalizedSearch) ||
-    (technician.hubsoftName ?? '').toLowerCase().includes(normalizedSearch)
+    normalizeSearchText(technician.name).includes(normalizedSearch) ||
+    normalizeSearchText(technician.code).includes(normalizedSearch) ||
+    normalizeSearchText(technician.hubsoftName ?? '').includes(normalizedSearch)
   );
 }
 

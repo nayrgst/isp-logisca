@@ -28,6 +28,7 @@ import { restoreBoardFromHubsoft } from '@/app/actions/hubsoftLoad';
 import {
   buildTechnicianCells,
   doesCellMatchFilters,
+  doesCityMatchSearch,
   doesTechnicianMatchFilters,
   doesTechnicianMatchProfile,
   flattenCellsToTechnicians,
@@ -316,12 +317,15 @@ export function KanbanBoard({
     const entries = cityEntries
       .filter(({ city }) => isSupervisor || isRegionalShown(city.regional))
       .map(({ city, cells }) => {
-        const visibleCells = cells.filter((cell) => doesCellMatchFilters(cell, filters));
+        // Busca pelo nome da cidade: mostra a cidade inteira (os outros filtros valem).
+        const cityFilters =
+          !city.isVirtual && doesCityMatchSearch(city.name, filters.search) ? { ...filters, search: '' } : filters;
+        const visibleCells = cells.filter((cell) => doesCellMatchFilters(cell, cityFilters));
         const supportTechnicians = activeTechnicians.filter(
           (technician) =>
             technician.supportCityId === city.id &&
             technician.cityId !== city.id &&
-            doesTechnicianMatchFilters(technician, filters)
+            doesTechnicianMatchFilters(technician, cityFilters)
         );
         // Sem OS na carga: sai da coluna da cidade e aparece no card do fim
         // da regional (o de Ausentes). Só na tela: a lotação não muda.
@@ -1122,8 +1126,8 @@ export function KanbanBoard({
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Buscar técnico ou código"
-            aria-label="Buscar técnico ou código"
+            placeholder="Buscar técnico, código ou cidade"
+            aria-label="Buscar técnico, código ou cidade"
             className="w-full rounded-control border border-line-strong bg-surface py-2 pl-9 pr-8 text-sm text-ink placeholder-ink-subtle transition-[border-color] duration-150 focus:border-brand focus:outline-none"
           />
           {search && (
