@@ -29,7 +29,7 @@ export const DF_AREAS: Record<string, string[]> = {
 export const DF_COLUMN_GROUPS: Record<string, string[]> = {
   Samambaia: ['Samambaia', 'Samambaia Norte', 'Samambaia Sul'],
   'Área Verde': [
-    'Área Verde', 'Taguatinga', 'Taguatinga Norte', 'Taguatinga Sul', 'Águas Claras', 'ADE', 'Arniqueiras',
+    'Área Verde', 'Brasília', 'Plano Piloto', 'Taguatinga', 'Taguatinga Norte', 'Taguatinga Sul', 'Águas Claras', 'ADE', 'Arniqueiras',
     'Asa Sul', 'Asa Norte', 'Núcleo Bandeirante', 'Candangolândia', 'Vicente Pires',
     'Guará', 'Guará I', 'Guará II', 'Guará 1', 'Guará 2', 'Riacho Fundo I', 'Riacho Fundo 1',
   ],
