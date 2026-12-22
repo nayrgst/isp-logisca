@@ -532,12 +532,18 @@ export function KanbanBoard({
       // Card Ausente da regional: ausentes e quem está sem OS na carga.
       if (city.isVirtual) {
         const lines: string[] = [`🚫 ${city.name.toUpperCase()}`, ''];
-        if (cells.length > 0) {
-          lines.push(`*[AUSENTES]* (${cells.reduce((n, cell) => n + cell.technicians.length, 0)})`);
-          cells.forEach((cell) => lines.push(`• ${cell.technicians.map(memberText).join(' + ')}`));
-        }
+        const absentCells = cells.filter((cell) => cell.technicians.some((t) => t.onLeave));
+        const homelessCells = cells.filter((cell) => !cell.technicians.some((t) => t.onLeave));
+        const pushGroup = (title: string, group: typeof cells) => {
+          if (group.length === 0) return;
+          if (lines.length > 2) lines.push('');
+          lines.push(`*[${title}]* (${group.reduce((n, cell) => n + cell.technicians.length, 0)})`);
+          group.forEach((cell) => lines.push(`• ${cell.technicians.map(memberText).join(' + ')}`));
+        };
+        pushGroup('AUSENTES', absentCells);
+        pushGroup('SEM CIDADE NA REGIONAL', homelessCells);
         if (idleCells.length > 0) {
-          if (cells.length > 0) lines.push('');
+          if (lines.length > 2) lines.push('');
           lines.push(`*[SEM OS NA CARGA]* (${idleCells.reduce((n, { cell }) => n + cell.technicians.length, 0)})`);
           idleCells.forEach(({ cell, cityName }) =>
             lines.push(`• ${cell.technicians.map(memberText).join(' + ')} (${cityName})`)

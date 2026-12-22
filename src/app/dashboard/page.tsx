@@ -173,8 +173,12 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         regional,
         order: regionalCities.length,
         isVirtual: true,
+        // Ausentes e quem ficou sem cidade da própria regional (ex.: técnico
+        // sem OS na regional dele): sem isto ele sumia do quadro.
         technicians: mergedTechnicians.filter(
-          (technician) => technician.regional === regional && technician.onLeave
+          (technician) =>
+            technician.regional === regional &&
+            (technician.onLeave || !regionalCities.some((city) => city.id === technician.cityId))
         ),
       },
     ];

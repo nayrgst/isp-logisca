@@ -14,7 +14,7 @@ import { runtimeFs as fs, runtimePath as path } from '@/lib/runtimeFs';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { createInternalTechnicianCode } from '@/lib/technician';
-import { NO_REGIONAL } from '@/lib/regional';
+import { NO_REGIONAL, isValidRegionalCode } from '@/lib/regional';
 import {
   columnKey,
   hashOrder,
@@ -184,9 +184,27 @@ async function syncTechnicians(
     const key = columnKey(name);
     return cityRegionalByKey.get(key) ?? columnRegional(columns.get(key));
   };
-  // Técnico do Hubsoft numa coluna de regional onde não tem nenhuma OS aberta
-  // (lotação antiga, ou mudou de área): vai para onde está a maioria das OS.
+  /* A regional do técnico é a do cadastro do Hubsoft (prefixo do nome,
+     "DF04-INF-CLT - Fulano"). Ele só é posto em colunas dessa regional: antes
+     ia para onde estavam as OS e aparecia em regional alheia (ex.: INFRA da
+     DF04 que atendeu em Santa Maria caía na DF03). Sem regional no nome, vale
+     o local das OS como antes. */
+  const ownColumns = (
+    map: Map<string, { count: number; uf: string | null }>,
+    regional: string
+  ) =>
+    isValidRegionalCode(regional)
+      ? new Map(Array.from(map).filter(([name]) => regionalOfColumn(name) === regional))
+      : map;
+  const ownPlace = (stats: TechnicianStats, activeOnly = false) =>
+    majority(ownColumns(stats.activeColumns, stats.tech.regional)) ??
+    (activeOnly ? null : majority(ownColumns(stats.anyColumns, stats.tech.regional)));
+
+  // Técnico fora da própria regional, ou numa coluna sem OS dele: vai para a
+  // coluna da regional dele com mais OS. Sem nenhuma lá, fica sem cidade na
+  // regional dele (aparece no card Ausente dela).
   const relocations: Array<{ id: string; place: { name: string; uf: string | null } }> = [];
+  const unplaced: Array<{ id: string; regional: string }> = [];
   const byHubsoftId = new Map(
     existing.filter((t) => t.hubsoftId !== null).map((t) => [t.hubsoftId as number, t])
   );
@@ -205,21 +223,32 @@ async function syncTechnicians(
     if (current) {
       // Restauração pelo admin: volta para a cidade da maioria das OS (as
       // abertas; sem nenhuma aberta, qualquer uma se ele estava sem cidade).
+      const own = tech.regional;
+      const strict = isValidRegionalCode(own);
+      const cityRegional = current.cityId ? cityRegionalById.get(current.cityId) ?? null : null;
+      const outsideOwn = strict && current.cityId !== null && cityRegional !== own;
       if (resetIds.has(current.id)) {
-        const place =
-          majority(stats.activeColumns) ?? (current.cityId ? null : majority(stats.anyColumns));
+        const place = ownPlace(stats, Boolean(current.cityId) && !outsideOwn);
         if (place && (!current.cityId || cityKeyById.get(current.cityId) !== columnKey(place.name))) {
           relocations.push({ id: current.id, place });
+        } else if (!place && outsideOwn) {
+          unplaced.push({ id: current.id, regional: own });
         }
       // Lotação definida à mão (supervisor arrastou / moveu) fica onde está.
-      } else if (current.source === 'HUBSOFT' && current.cityId && !current.placedManuallyAt && stats.activeColumns.size > 0) {
-        const activeRegionals = new Set(
-          Array.from(stats.activeColumns.keys()).map(regionalOfColumn).filter(Boolean)
-        );
-        const cityRegional = cityRegionalById.get(current.cityId);
-        const place = majority(stats.activeColumns);
-        if (place && cityRegional && activeRegionals.size > 0 && !activeRegionals.has(cityRegional)) {
-          relocations.push({ id: current.id, place });
+      } else if (current.source === 'HUBSOFT' && !current.placedManuallyAt) {
+        if (outsideOwn) {
+          const place = ownPlace(stats);
+          if (place) relocations.push({ id: current.id, place });
+          else unplaced.push({ id: current.id, regional: own });
+        } else if (current.cityId && stats.activeColumns.size > 0) {
+          // Na regional certa, mas numa coluna sem nenhuma OS aberta dele.
+          const activeRegionals = new Set(
+            Array.from(ownColumns(stats.activeColumns, own).keys()).map(regionalOfColumn).filter(Boolean)
+          );
+          const place = ownPlace(stats, true);
+          if (place && cityRegional && activeRegionals.size > 0 && !activeRegionals.has(cityRegional)) {
+            relocations.push({ id: current.id, place });
+          }
         }
       }
       const changed =
@@ -268,6 +297,18 @@ async function syncTechnicians(
   }
   // Técnico sem mudança não é regravado (mesmo motivo das OS: cota do Neon).
 
+  if (unplaced.length > 0) {
+    const ops = unplaced.map(({ id, regional }) =>
+      prisma.technician.update({
+        where: { id },
+        data: { cityId: null, supportCityId: null, regional, sharedCellId: null, order: 5000 },
+      })
+    );
+    for (let index = 0; index < ops.length; index += UPDATE_CHUNK) {
+      await prisma.$transaction(ops.slice(index, index + UPDATE_CHUNK));
+    }
+  }
+
   if (relocations.length > 0) {
     const cityByKey = await ensureCities(
       relocations
@@ -300,12 +341,7 @@ async function syncTechnicians(
     // Coluna inicial = cidade onde está a maioria das OS ativas (ou de
     // qualquer OS). Depois disso a lotação é do quadro: a sincronização não
     // move ninguém de novo.
-    const placement = new Map(
-      toCreate.map((stats) => [
-        stats.tech.hubsoftId,
-        majority(stats.activeColumns) ?? majority(stats.anyColumns),
-      ])
-    );
+    const placement = new Map(toCreate.map((stats) => [stats.tech.hubsoftId, ownPlace(stats)]));
     const cityByKey = await ensureCities(
       toCreate
         .map((stats) => placement.get(stats.tech.hubsoftId))
@@ -324,7 +360,7 @@ async function syncTechnicians(
       const { tech } = stats;
       const place = placement.get(tech.hubsoftId);
       const city = place ? cityByKey.get(columnKey(place.name)) ?? null : null;
-      // A regional do técnico é a da coluna onde ele fica (local das OS).
+      // Coluna sempre da regional do cadastro (ownPlace); sem coluna, a do nome.
       const regional = city?.regional ?? tech.regional;
       const cityId = city?.id ?? null;
       const orderKey = `${regional}|${cityId ?? 'ausente'}`;
