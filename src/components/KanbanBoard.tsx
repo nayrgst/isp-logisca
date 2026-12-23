@@ -103,6 +103,11 @@ interface Props {
 
 const STATUS_VALUES = new Set(STATUS_FILTER_OPTIONS.map((option) => option.value));
 
+/** O card com os técnicos marcados como fixos (saem de "Sem OS na carga"). */
+function pinCell(cell: TechnicianCell): TechnicianCell {
+  return { ...cell, technicians: cell.technicians.map((technician) => ({ ...technician, pinned: true })) };
+}
+
 function readLegacyBond(): BondFilter {
   try {
     const legacy = window.localStorage.getItem(STORAGE_KEYS.legacyFilterMode);
@@ -760,8 +765,15 @@ export function KanbanBoard({
       }
     }
 
+    // Quem aparece em "Sem OS na carga" continua sendo da cidade dele. Soltar
+    // numa cidade (até na própria) fixa o técnico ali; sem isso nada mudava
+    // e ele voltava para o Ausente.
+    const pinIds = !targetEntry.city.isVirtual && isIdleHubsoftCell(movedCell)
+      ? new Set(movedCell.technicians.map((technician) => technician.id))
+      : undefined;
+
     const movedToTarget: TechnicianCell = {
-      ...movedCell,
+      ...(pinIds ? pinCell(movedCell) : movedCell),
       regional: targetEntry.city.regional,
       cityId: targetEntry.city.isVirtual ? null : targetEntry.city.id,
     };
@@ -797,7 +809,7 @@ export function KanbanBoard({
       return city;
     });
 
-    commitLayout(nextCities, new Set([sourceCityId, targetCityId]));
+    commitLayout(nextCities, new Set([sourceCityId, targetCityId]), pinIds);
     return true;
   }
 
@@ -812,17 +824,30 @@ export function KanbanBoard({
     if (!targetEntry) return 0;
     if (!canManage && targetEntry.city.isVirtual) return 0;
 
+    // Na própria coluna só entra quem está em "Sem OS na carga" (fica fixo ali).
     const moving = cityEntries
       .filter(
         (entry) =>
-          entry.city.id !== targetCityId &&
           entry.city.regional === targetEntry.city.regional &&
           (canManage || !entry.city.isVirtual)
       )
       .flatMap((entry) =>
-        entry.cells.filter((cell) => cellIds.has(cell.id)).map((cell) => ({ cell, entry }))
+        entry.cells
+          .filter(
+            (cell) =>
+              cellIds.has(cell.id) &&
+              (entry.city.id !== targetCityId || (!entry.city.isVirtual && isIdleHubsoftCell(cell)))
+          )
+          .map((cell) => ({ cell, entry }))
       );
     if (moving.length === 0) return 0;
+    const pinIds = targetEntry.city.isVirtual
+      ? undefined
+      : new Set(
+          moving
+            .filter(({ cell }) => isIdleHubsoftCell(cell))
+            .flatMap(({ cell }) => cell.technicians.map((technician) => technician.id))
+        );
 
     const movingIds = new Set(moving.map(({ cell }) => cell.id));
     const affectedCityIds = new Set([targetCityId, ...moving.map(({ entry }) => entry.city.id)]);
@@ -833,13 +858,16 @@ export function KanbanBoard({
 
       if (city.id === targetCityId) {
         const arriving = moving.map(({ cell }) => ({
-          ...cell,
+          ...(pinIds?.has(cell.technicians[0]?.id) ? pinCell(cell) : cell),
           regional: entry.city.regional,
           cityId: entry.city.isVirtual ? null : entry.city.id,
         }));
         return {
           ...city,
-          technicians: flattenCellsToTechnicians([...entry.cells, ...arriving], entry.city),
+          technicians: flattenCellsToTechnicians(
+            [...entry.cells.filter((cell) => !movingIds.has(cell.id)), ...arriving],
+            entry.city
+          ),
         };
       }
 
@@ -852,13 +880,17 @@ export function KanbanBoard({
       };
     });
 
-    commitLayout(nextCities, affectedCityIds);
+    commitLayout(nextCities, affectedCityIds, pinIds);
     return moving.reduce((total, { cell }) => total + cell.technicians.length, 0);
   }
 
   // Aplica o novo layout na tela na hora e grava a ordem das colunas mexidas;
   // se o servidor recusar, volta ao estado anterior.
-  function commitLayout(nextCities: CityWithTechnicians[], affectedCityIds: Set<string>) {
+  function commitLayout(
+    nextCities: CityWithTechnicians[],
+    affectedCityIds: Set<string>,
+    pinIds?: Set<string>
+  ) {
     // Mover técnico (arrastar, Mover, seleção) é só de supervisor e admin.
     if (!canManage) return;
     // Só vai para o servidor quem mudou de coluna ou de posição: cada técnico
@@ -879,7 +911,7 @@ export function KanbanBoard({
       .filter((city) => affectedCityIds.has(city.id))
       .flatMap((city) =>
         city.technicians.filter((technician) => {
-          if (changedColumn(technician)) return true;
+          if (changedColumn(technician) || pinIds?.has(technician.id)) return true;
           // Ausente é agrupado por motivo; a posição lá só importa quando se
           // reordena a própria coluna, não quando alguém entra ou sai dela.
           if (city.isVirtual && someoneChangedColumn) return false;
@@ -890,6 +922,7 @@ export function KanbanBoard({
         id: technician.id,
         cityId: technician.cityId,
         order: technician.order,
+        ...(pinIds?.has(technician.id) ? { pin: true } : {}),
       }));
 
     const previousCities = cities;
@@ -985,6 +1018,11 @@ export function KanbanBoard({
       // Operacional não mexe em Ausente: nem tira de lá, nem manda para lá.
       if (!canManage && source.isVirtual) return [];
 
+      // "Sem OS na carga" aparece no Ausente: a cidade dele fica liberada no
+      // menu (escolher fixa o técnico lá) e o Ausente conta como o lugar atual.
+      const cell = findCellById(cellId);
+      const showsAsAbsent = Boolean(cell && !source.isVirtual && !isInfraCityName(source.name) && isIdleHubsoftCell(cell));
+
       return cities
         .filter((city) => city.regional === source.regional && (canManage || !city.isVirtual))
         .map((city) => ({
@@ -992,7 +1030,7 @@ export function KanbanBoard({
           name: city.name,
           count: city.technicians.length,
           isAbsent: Boolean(city.isVirtual),
-          isCurrent: city.id === source.id,
+          isCurrent: showsAsAbsent ? Boolean(city.isVirtual) : city.id === source.id,
         }));
     },
     moveCell(cellId, targetCityId) {

@@ -475,7 +475,7 @@ export async function updateTechnicianGroupAreas(
 }
 
 export async function persistTechnicianLayout(
-  updates: Array<{ id: string; cityId: string | null; order: number }>,
+  updates: Array<{ id: string; cityId: string | null; order: number; pin?: boolean }>,
   scheduleDate?: string | null
 ) {
   if (updates.length === 0) return;
@@ -582,7 +582,13 @@ export async function persistTechnicianLayout(
   const placedIds = uniqueUpdates
     .filter((update) => {
       const technician = technicianMap.get(update.id)!;
-      return (technician.cityId ?? null) !== update.cityId || Boolean(technician.onLeave) !== (update.cityId === null);
+      // `pin`: saiu de "Sem OS na carga" para a própria cidade. O lugar não
+      // muda, mas o supervisor escolheu deixá-lo ali.
+      return (
+        (update.pin && update.cityId !== null) ||
+        (technician.cityId ?? null) !== update.cityId ||
+        Boolean(technician.onLeave) !== (update.cityId === null)
+      );
     })
     .map((update) => update.id);
   const placedSet = new Set(placedIds);
