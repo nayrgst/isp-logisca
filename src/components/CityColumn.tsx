@@ -343,6 +343,10 @@ export function CityColumn({
               <span className="text-[11px] text-ink-subtle">{filteredIdleCells.length}</span>
               <div className="h-px flex-1 bg-warn/25" />
             </div>
+            <p className="mb-2 text-[11px] leading-snug text-ink-subtle">
+              Não estão ausentes: voltam para a cidade se cair OS. Para deixar ausente, arraste para cima ou use
+              Mover → Ausente.
+            </p>
             <SortableContext
               items={filteredIdleCells.map(({ cell }) => cell.id)}
               strategy={verticalListSortingStrategy}

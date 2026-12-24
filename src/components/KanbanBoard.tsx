@@ -716,6 +716,18 @@ export function KanbanBoard({
     const targetCityId = findContainerId(overId);
     if (!targetCityId) return;
 
+    // Soltar sobre um card de "Sem OS na carga" é soltar no Ausente (é onde
+    // ele aparece), não na cidade em que esse card está lotado.
+    const overCell = findCellById(overId);
+    const overCity = cities.find((city) => city.id === targetCityId);
+    if (overCell && overCity && !overCity.isVirtual && !isInfraCityName(overCity.name) && isIdleHubsoftCell(overCell)) {
+      const absentColumn = cities.find((city) => city.isVirtual && city.regional === overCity.regional);
+      if (absentColumn) {
+        moveCell(String(active.id), absentColumn.id);
+        return;
+      }
+    }
+
     moveCell(String(active.id), targetCityId, overId);
   }
 
@@ -1018,8 +1030,6 @@ export function KanbanBoard({
       // Operacional não mexe em Ausente: nem tira de lá, nem manda para lá.
       if (!canManage && source.isVirtual) return [];
 
-      // "Sem OS na carga" aparece no Ausente: a cidade dele fica liberada no
-      // menu (escolher fixa o técnico lá) e o Ausente conta como o lugar atual.
       const cell = findCellById(cellId);
       const showsAsAbsent = Boolean(cell && !source.isVirtual && !isInfraCityName(source.name) && isIdleHubsoftCell(cell));
 
@@ -1030,7 +1040,9 @@ export function KanbanBoard({
           name: city.name,
           count: city.technicians.length,
           isAbsent: Boolean(city.isVirtual),
-          isCurrent: showsAsAbsent ? Boolean(city.isVirtual) : city.id === source.id,
+          // Quem está em "Sem OS na carga" não está ausente de verdade: a
+          // cidade e o Ausente ficam liberados (escolher fixa o técnico lá).
+          isCurrent: showsAsAbsent ? false : city.id === source.id,
         }));
     },
     moveCell(cellId, targetCityId) {
