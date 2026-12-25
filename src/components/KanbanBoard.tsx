@@ -1351,7 +1351,7 @@ export function KanbanBoard({
             size="sm"
             onClick={handleCopyReport}
             className="gap-1.5"
-            title="Relatório do dia da regional: cidades, total e tipos (Field e Delivery, sem corretivas). O de uma cidade fica no ícone do topo da coluna."
+            title="Relatório do dia da regional: cidades, total e tipos (Field e Delivery, sem corretivas e sem infra). O de uma cidade fica no ícone do topo da coluna."
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
               <path

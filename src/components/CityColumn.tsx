@@ -229,7 +229,7 @@ export function CityColumn({
               <button
                 type="button"
                 onClick={copyReport}
-                title="Copiar relatório do dia desta cidade (Field e Delivery, sem corretivas)"
+                title="Copiar relatório do dia desta cidade (Field e Delivery, sem corretivas e sem infra)"
                 aria-label={`Copiar relatório de ${city.name}`}
                 className="rounded-control p-1 text-ink-subtle transition-colors hover:bg-ink/5 hover:text-ink"
               >

@@ -1,7 +1,7 @@
 import { countsForTechnician, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 /* Relatório do dia (cidade ou regional) pelo registro da carga: só Field e
-   Delivery, sem as corretivas (08.xx). Cada OS conta uma vez; se passou de um
+   Delivery, sem as corretivas (08.xx) e sem as de infra (06.xx). Cada OS conta uma vez; se passou de um
    técnico para outro dentro do relatório, vale o que aconteceu com quem
    ficou com ela. */
 
@@ -40,7 +40,8 @@ const normalize = (text: string) =>
     .toUpperCase();
 
 export function isReportEntry(entry: Pick<LedgerEntryView, 'category' | 'type'>) {
-  return entry.category !== 'OPTIONAL' && !normalize(entry.type ?? '').includes('CORRETIVA');
+  const type = normalize(entry.type ?? '');
+  return entry.category !== 'OPTIONAL' && !type.includes('CORRETIVA') && !/\bINFRA\b/.test(type);
 }
 
 /** "01.01 INSTALAÇÃO RESIDENCIAL" → "INSTALAÇÃO RESIDENCIAL". */
@@ -141,7 +142,7 @@ function typeLines(data: ReportData) {
   return data.byType.map(({ type, counts }) => `• ${type}: ${counts.total} (${compact(counts)})`);
 }
 
-const SCOPE_NOTE = '(somente Field e Delivery, sem corretivas)';
+const SCOPE_NOTE = '(somente Field e Delivery, sem corretivas e sem infra)';
 const LEGEND = 'Legenda: ✅ realizadas · 📅 reagendadas · 🔒 encerradas pela regional · ❌ não realizadas · ⇄ transferidas · ⏳ pendentes';
 
 /** Relatório de uma cidade (coluna). */
