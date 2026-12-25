@@ -697,7 +697,7 @@ export function KanbanBoard({
     for (const { city } of cityEntries) {
       if (!shown.has(city.regional)) continue;
       const cities = byRegional.get(city.regional) ?? [];
-      if (!city.isVirtual) cities.push(city.name.split(' · ')[0]);
+      if (!city.isVirtual && !isInfraCityName(city.name)) cities.push(city.name.split(' · ')[0]);
       byRegional.set(city.regional, cities);
     }
     return Array.from(byRegional, ([regional, cities]) => ({ regional, cities }));
@@ -709,9 +709,13 @@ export function KanbanBoard({
       cityEntries
         .filter(
           ({ city }) =>
-            city.regional === regional && (cityName === null || (!city.isVirtual && city.name.split(' · ')[0] === cityName))
+            city.regional === regional &&
+            !isInfraCityName(city.name) &&
+            (cityName === null || (!city.isVirtual && city.name.split(' · ')[0] === cityName))
         )
-        .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians));
+        .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians))
+        // Infra fica fora: nem as OS de infra nem o que estiver com técnico da INFRA.
+        .filter((technician) => !technician.hasInfra);
     const report = (regional: string, cityName: string | null) =>
       buildReportText({ regional, city: cityName, date, data: buildReportData(techniciansOf(regional, cityName)) });
 
