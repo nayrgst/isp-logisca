@@ -41,7 +41,8 @@ export async function startHubsoftWatcher() {
           console.log(
             `[hubsoft] Sincronizado em ${result.durationMs}ms: ${result.totalOs} OS, ` +
               `${result.technicians?.total} técnicos (${result.technicians?.created} novos), ` +
-              `OS novas ${result.orders?.created}, alteradas ${result.orders?.updated}, removidas ${result.orders?.removed}.`
+              `OS novas ${result.orders?.created}, alteradas ${result.orders?.updated}, removidas ${result.orders?.removed}; ` +
+              `carga do dia: ${result.orders?.ledgerEntered} entradas, ${result.orders?.ledgerChanged} mudanças.`
           );
         }
       } else {

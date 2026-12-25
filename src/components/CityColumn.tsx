@@ -29,8 +29,31 @@ interface Props {
       em vez de ocupar a tela toda. */
   compact?: boolean;
   /** Card de Ausentes: técnicos da regional sem nenhuma OS na carga do dia. */
-  idleCells?: Array<{ cell: TechnicianCell; cityName: string }>;
+  idleCells?: Array<{ cell: TechnicianCell; cityName: string; unconfirmed?: boolean }>;
 }
+
+
+/* Seções do card Ausente com quem não está ausente: aparecem aqui só na tela
+   (a lotação não muda). Arrastar para uma cidade fixa o técnico lá; para cima
+   (ou Mover → Ausente), marca ausente. */
+const PARKED_SECTIONS = [
+  {
+    unconfirmed: true,
+    title: 'Sem confirmação',
+    tone: 'text-danger',
+    line: 'bg-danger/25',
+    hint:
+      'Têm OS na carga e nenhuma atividade hoje. Confirme com a supervisão ou com o técnico: se estiver atuando, ' +
+      'arraste para a cidade; se não, transfira as OS e marque ausente. As OS não contam para ele enquanto isso.',
+  },
+  {
+    unconfirmed: false,
+    title: 'Sem OS na carga',
+    tone: 'text-warn',
+    line: 'bg-warn/25',
+    hint: 'Não estão ausentes: voltam para a cidade se cair OS. Para deixar ausente, arraste para cima ou use Mover → Ausente.',
+  },
+] as const;
 
 export function CityColumn({
   city,
@@ -334,53 +357,52 @@ export function CityColumn({
           </div>
         </SortableContext>
 
-        {city.isVirtual && filteredIdleCells.length > 0 && (
-          <div className="mt-4 border-t border-line-strong pt-3">
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-warn">
-                Sem OS na carga
-              </span>
-              <span className="text-[11px] text-ink-subtle">{filteredIdleCells.length}</span>
-              <div className="h-px flex-1 bg-warn/25" />
-            </div>
-            <p className="mb-2 text-[11px] leading-snug text-ink-subtle">
-              Não estão ausentes: voltam para a cidade se cair OS. Para deixar ausente, arraste para cima ou use
-              Mover → Ausente.
-            </p>
-            <SortableContext
-              items={filteredIdleCells.map(({ cell }) => cell.id)}
-              strategy={verticalListSortingStrategy}
-            >
-              <div className="space-y-2">
-                {filteredIdleCells.map(({ cell, cityName }) => (
-                  <div key={cell.id}>
-                    <p className="mb-1 truncate text-[11px] text-ink-subtle" title={`Lotado em ${cityName}`}>
-                      {cityName}
-                    </p>
-                    {cell.technicians.length > 1 ? (
-                      <TechnicianGroupCard
-                        cell={cell}
-                        isSupervisor={isSupervisor}
-                        scheduleDate={scheduleDate}
-                        readOnly={readOnly}
-                        draggable={!readOnly && isSupervisor}
-                      />
-                    ) : (
-                      <TechnicianCard
-                        technician={cell.technicians[0]}
-                        dragId={cell.id}
-                        isSupervisor={isSupervisor}
-                        draggable={!readOnly && isSupervisor}
-                        scheduleDate={scheduleDate}
-                        readOnly={readOnly}
-                      />
-                    )}
+        {city.isVirtual &&
+          PARKED_SECTIONS.map((section) => {
+            const items = filteredIdleCells.filter((item) => Boolean(item.unconfirmed) === section.unconfirmed);
+            if (items.length === 0) return null;
+            return (
+              <div key={section.title} className="mt-4 border-t border-line-strong pt-3">
+                <div className="mb-2 flex items-center gap-2">
+                  <span className={`text-[10px] font-semibold uppercase tracking-wider ${section.tone}`}>
+                    {section.title}
+                  </span>
+                  <span className="text-[11px] text-ink-subtle">{items.length}</span>
+                  <div className={`h-px flex-1 ${section.line}`} />
+                </div>
+                <p className="mb-2 text-[11px] leading-snug text-ink-subtle">{section.hint}</p>
+                <SortableContext items={items.map(({ cell }) => cell.id)} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-2">
+                    {items.map(({ cell, cityName }) => (
+                      <div key={cell.id}>
+                        <p className="mb-1 truncate text-[11px] text-ink-subtle" title={`Lotado em ${cityName}`}>
+                          {cityName}
+                        </p>
+                        {cell.technicians.length > 1 ? (
+                          <TechnicianGroupCard
+                            cell={cell}
+                            isSupervisor={isSupervisor}
+                            scheduleDate={scheduleDate}
+                            readOnly={readOnly}
+                            draggable={!readOnly && isSupervisor}
+                          />
+                        ) : (
+                          <TechnicianCard
+                            technician={cell.technicians[0]}
+                            dragId={cell.id}
+                            isSupervisor={isSupervisor}
+                            draggable={!readOnly && isSupervisor}
+                            scheduleDate={scheduleDate}
+                            readOnly={readOnly}
+                          />
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </SortableContext>
               </div>
-            </SortableContext>
-          </div>
-        )}
+            );
+          })}
 
         {supportTechnicians.length > 0 && (
           <div className="mt-4 border-t border-support/25 pt-3">

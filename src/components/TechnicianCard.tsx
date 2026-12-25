@@ -23,6 +23,7 @@ import { GreenAreaPicker } from '@/components/ui/GreenAreaPicker';
 import { useToast } from '@/components/ui/Toast';
 import { OperationCheckbox, OSField } from '@/components/ui/OSField';
 import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
+import { getCellLedger } from '@/lib/board';
 import { isBottleneck } from '@/lib/hubsoft/stages';
 import { MoveMenu } from '@/components/ui/MoveMenu';
 import { SelectionCheck, SelectionOverlay } from '@/components/ui/SelectionMark';
@@ -618,6 +619,7 @@ export function TechnicianCard({
         <HubsoftTechnicianPanel
           orders={technician.hubsoft.orders}
           counts={technician.hubsoft.counts}
+          ledger={getCellLedger({ technicians: [technician] })}
           removableFrom={
             isSupervisor && !readOnly && technician.hubsoftId ? () => [technician.hubsoftId as number] : undefined
           }

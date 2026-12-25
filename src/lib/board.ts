@@ -14,6 +14,7 @@ import {
   visibleOrders,
   type StatusFilter,
 } from '@/lib/hubsoft/stages';
+import { summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 function sortTechnicians(a: TechnicianWithCity, b: TechnicianWithCity) {
   if (a.order !== b.order) return a.order - b.order;
@@ -165,7 +166,11 @@ export function withHubsoftView(technician: TechnicianWithCity, showOptional: bo
   if (!hubsoft) return technician;
   const source = hubsoft.sourceOrders ?? hubsoft.orders;
   const orders = visibleOrders(source, showOptional);
-  const load = countDayLoad(source, showOptional);
+  // Com o registro do ISP, os quadros FIELD/DELIVERY/… são a carga do dia
+  // (fixa: só o que foi validado para ele); sem ele, a carga de agora.
+  const load = hubsoft.ledger
+    ? summarizeLedger(hubsoft.ledger, showOptional).load
+    : countDayLoad(source, showOptional);
   return {
     ...technician,
     canField: true,
@@ -176,13 +181,26 @@ export function withHubsoftView(technician: TechnicianWithCity, showOptional: bo
     osDelivery: load.delivery,
     osPickup: load.pickup,
     osDoorRelease: load.door,
-    hubsoft: { sourceOrders: source, orders, counts: countOrders(orders) },
+    hubsoft: { ...hubsoft, sourceOrders: source, orders, counts: countOrders(orders), showOptional },
   };
 }
 
 /** Dupla com técnico do Hubsoft: os campos do card somam as OS da dupla, sem repetir. */
 export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean): TechnicianCell {
   if (cell.technicians.length < 2 || !cell.technicians.some((technician) => technician.hubsoft)) return cell;
+  if (cell.technicians.some((technician) => technician.hubsoft?.ledger)) {
+    const ledgerLoad = mergeLedgerLoad(cell, showOptional);
+    return {
+      ...cell,
+      technicians: cell.technicians.map((technician) => ({
+        ...technician,
+        osField: ledgerLoad.field,
+        osDelivery: ledgerLoad.delivery,
+        osPickup: ledgerLoad.pickup,
+        osDoorRelease: ledgerLoad.door,
+      })),
+    };
+  }
   const load = countDayLoad(
     mergeOrders(
       cell.technicians.map((technician) => technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders)
@@ -208,6 +226,10 @@ export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean)
 export function isIdleHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
   if (cell.technicians.length === 0) return false;
   if (!cell.technicians.every((technician) => technician.hubsoft && !technician.onLeave)) return false;
+  if (cell.technicians.some((technician) => technician.hubsoft?.ledger)) {
+    // Pelo registro: ninguém da dupla tem OS no dia.
+    return cell.technicians.every((technician) => technician.hubsoft?.ledger?.status === 'SEM_OS');
+  }
   // Supervisor colocou aqui à mão: fica onde ele pôs.
   if (cell.technicians.some((technician) => technician.pinned)) return false;
   const load = countDayLoad(
@@ -215,6 +237,38 @@ export function isIdleHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
     true
   );
   return load.field + load.delivery + load.pickup + load.door === 0;
+}
+
+/* Técnico (ou dupla) com OS na carga e sem confirmação de que está atuando
+   depois das 8h30: vai para a seção "Sem confirmação" do card Ausente. */
+export function isUnconfirmedHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
+  if (cell.technicians.length === 0) return false;
+  if (!cell.technicians.every((technician) => technician.hubsoft?.ledger && !technician.onLeave)) return false;
+  if (cell.technicians.some((technician) => technician.hubsoft?.ledger?.status === 'ATUANDO')) return false;
+  return cell.technicians.some((technician) => technician.hubsoft?.ledger?.status === 'SEM_CONFIRMACAO');
+}
+
+/** Card que aparece no Ausente sem estar ausente ("Sem OS na carga" ou "Sem confirmação"). */
+export function isParkedHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
+  return isIdleHubsoftCell(cell) || isUnconfirmedHubsoftCell(cell);
+}
+
+/** Carga do dia de uma dupla pelo registro, sem contar a mesma OS duas vezes. */
+function mergeLedgerLoad(cell: Pick<TechnicianCell, 'technicians'>, showOptional: boolean) {
+  const seen = new Set<number>();
+  const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
+  for (const technician of cell.technicians) {
+    const ledger = technician.hubsoft?.ledger;
+    if (!ledger) continue;
+    const entries = ledger.entries.filter((entry) => !seen.has(entry.orderId));
+    entries.forEach((entry) => seen.add(entry.orderId));
+    const part = summarizeLedger({ ...ledger, entries }, showOptional).load;
+    load.field += part.field;
+    load.delivery += part.delivery;
+    load.pickup += part.pickup;
+    load.door += part.door;
+  }
+  return load;
 }
 
 /** OS do Hubsoft de uma célula (técnico ou dupla), sem repetir OS em comum. */
@@ -270,4 +324,43 @@ export function getCellLoad(cell: Pick<TechnicianCell, 'technicians'>) {
   const reference = cell.technicians[0];
   if (!reference) return 0;
   return getOSLoad(reference, getCellOperations(cell.technicians));
+}
+
+/** OS na carga que ainda não contam (técnico sem confirmação ou ausente), sem repetir. */
+export function getCellWaiting(cell: Pick<TechnicianCell, 'technicians'>) {
+  const seen = new Set<number>();
+  for (const technician of cell.technicians) {
+    for (const entry of technician.hubsoft?.ledger?.entries ?? []) {
+      if (entry.outcome === 'PENDENTE' && !entry.enteredWaiting) seen.add(entry.orderId);
+    }
+  }
+  return seen.size;
+}
+
+/* Carga do dia de um card (técnico ou dupla) pelo registro. Na dupla, a
+   situação é a "melhor" dos dois (um atuando confirma a dupla) e cada OS
+   entra uma vez. */
+const STATUS_RANK: DayStatus[] = ['ATUANDO', 'PLANEJAMENTO', 'AGUARDANDO_CONFIRMACAO', 'SEM_CONFIRMACAO', 'SEM_OS', 'AUSENTE'];
+
+export function getCellLedger(cell: Pick<TechnicianCell, 'technicians'>) {
+  const ledgers = cell.technicians
+    .map((technician) => technician.hubsoft?.ledger)
+    .filter((ledger): ledger is TechnicianDayLedger => Boolean(ledger));
+  if (ledgers.length === 0) return null;
+  const showOptional = cell.technicians.some((technician) => technician.hubsoft?.showOptional);
+  const status = STATUS_RANK.find((candidate) => ledgers.some((ledger) => ledger.status === candidate)) ?? 'SEM_OS';
+  const alerts = ledgers.map((ledger) => ledger.alert);
+  const alert = alerts.includes('RED') ? 'RED' : alerts.includes('AMBER') ? 'AMBER' : null;
+  const seen = new Set<number>();
+  const entries: LedgerEntryView[] = [];
+  for (const ledger of ledgers) {
+    for (const entry of ledger.entries) {
+      if (seen.has(entry.orderId)) continue;
+      seen.add(entry.orderId);
+      entries.push(entry);
+    }
+  }
+  entries.sort((a, b) => a.enteredAt.localeCompare(b.enteredAt));
+  const ledger: TechnicianDayLedger = { status, alert, entries };
+  return { ...ledger, summary: summarizeLedger(ledger, showOptional) };
 }

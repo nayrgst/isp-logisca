@@ -16,9 +16,10 @@ import {
   addRescheduledFromDate,
   addTransfersForDate,
   applyDayLoadRules,
-  wasEmptiedByTransfers,
   loadHubsoftOrdersForDate,
 } from '@/lib/hubsoft/view.server';
+import { loadDayLedger } from '@/lib/hubsoft/dayLedger.server';
+import { resolveDayStatus, toEntryView } from '@/lib/hubsoft/dayLedger';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -101,6 +102,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     addTransfersForDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds, transferNames, now),
   ]);
   applyDayLoadRules(hubsoftByTechnician, selectedDate, now);
+  const dayLedger = await loadDayLedger(selectedDate, scopeHubsoftIds);
   applyLoadRemovals(
     hubsoftByTechnician,
     unassignedOrders,
@@ -128,6 +130,23 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   const infraCityByRegional = new Map(
     cities.filter((city) => isInfraCityName(city.name)).map((city) => [city.regional, city.id] as const)
   );
+
+  // Carga do dia de cada técnico pelo registro do ISP (ver lib/hubsoft/dayLedger).
+  const buildLedger = (hubsoftId: number, onLeave: boolean, pinnedInCity: boolean) => {
+    const rows = dayLedger.rowsByTechnician.get(hubsoftId) ?? [];
+    const entries = rows.map((row) => toEntryView(row, selectedDate, now, transferNames));
+    const { status, alert } = resolveDayStatus({
+      selectedDate,
+      todayDate,
+      now,
+      onLeave,
+      pinnedInCity,
+      activeOnDay: dayLedger.activeOnDay.has(hubsoftId),
+      entries,
+      rows,
+    });
+    return { status, alert, entries };
+  };
 
   const mergedTechnicians: TechnicianWithCity[] = technicians.map((technician) => {
     const shouldUsePlan = dailySchedule.enabled;
@@ -164,16 +183,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       onPickup: dayState.onPickup,
       hubsoft:
         technician.hubsoftId !== null
-          ? buildTechnicianHubsoft(hubsoftByTechnician.get(technician.hubsoftId))
+          ? {
+              ...buildTechnicianHubsoft(hubsoftByTechnician.get(technician.hubsoftId)),
+              ledger: buildLedger(technician.hubsoftId, resolvedOnLeave, Boolean(plan?.pinned) && !resolvedOnLeave),
+            }
           : null,
       order: plan?.order ?? technician.order,
-      // Fixado numa cidade, mas as OS foram todas transferidas há um tempo: vai
-      // para "Sem OS na carga". Quem o supervisor pôs em Ausente fica lá.
-      pinned:
-        (plan?.pinned ?? false) &&
-        (resolvedOnLeave ||
-          technician.hubsoftId === null ||
-          !wasEmptiedByTransfers(hubsoftByTechnician.get(technician.hubsoftId), now)),
+      pinned: plan?.pinned ?? false,
       sharedCellId: dayState.sharedCellId,
       city:
         resolvedOnLeave || !resolvedCityId

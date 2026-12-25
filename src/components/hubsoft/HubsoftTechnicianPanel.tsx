@@ -6,17 +6,21 @@ import { useToast } from '@/components/ui/Toast';
 import { removeOrderFromLoad } from '@/app/actions/hubsoftLoad';
 import { useNow } from '@/lib/useNow';
 import { isBottleneck, type HubsoftCounts, type HubsoftOrderView } from '@/lib/hubsoft/stages';
+import { DayLedgerSummary } from '@/components/hubsoft/DayLedgerSummary';
+import type { getCellLedger } from '@/lib/board';
 
 interface Props {
   orders: HubsoftOrderView[];
   counts: HubsoftCounts;
   /** Supervisor/admin: ids do Hubsoft de quem perde a OS ao tirar da carga. */
   removableFrom?: (order: HubsoftOrderView) => number[];
+  /** Carga do dia pelo registro do ISP (técnicos do Hubsoft). */
+  ledger?: ReturnType<typeof getCellLedger>;
 }
 
 /* Bloco do Hubsoft no card do técnico (ou da dupla): carga pendente
    detalhada, reagendadas, finalizadas com progresso e a lista de OS. */
-export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props) {
+export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [isPending, startTransition] = useTransition();
   const { showToast } = useToast();
@@ -34,12 +38,24 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
     });
   }
   const now = useNow();
-  const total = counts.pending + counts.finished;
-  const finishedRatio = total > 0 ? counts.finished / total : 0;
+  // Com o registro, a barra é do total do dia (finalizadas pelo técnico / carga do dia).
+  const finished = ledger ? ledger.summary.done + ledger.summary.notDone : counts.finished;
+  const notDone = ledger ? ledger.summary.notDone : counts.notDone;
+  const total = ledger ? ledger.summary.total : counts.pending + counts.finished;
+  const finishedRatio = total > 0 ? Math.min(1, finished / total) : 0;
   const bottleneck = isBottleneck(counts);
 
   return (
     <div className="mt-2 rounded-control border border-line bg-surface/50 px-2 py-1.5">
+      {ledger ? (
+        <DayLedgerSummary
+          status={ledger.status}
+          alert={ledger.alert}
+          summary={ledger.summary}
+          entries={ledger.entries}
+          isToday={ledger.alert !== null || ledger.status !== 'SEM_CONFIRMACAO'}
+        />
+      ) : (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
         <span
           className="font-semibold text-ink"
@@ -70,15 +86,16 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
           </span>
         )}
       </div>
+      )}
 
       <div className="mt-1 flex items-center gap-2">
         <div
           className="h-1 flex-1 overflow-hidden rounded-full bg-line"
           role="progressbar"
-          aria-valuenow={counts.finished}
+          aria-valuenow={finished}
           aria-valuemin={0}
           aria-valuemax={total}
-          aria-label={`Finalizadas: ${counts.finished} de ${total}`}
+          aria-label={`Finalizadas: ${finished} de ${total}`}
         >
           <div
             className="h-full rounded-full bg-ok transition-[width] duration-500 ease-out-quart"
@@ -86,11 +103,11 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
           />
         </div>
         <span className="tabular shrink-0 text-[10px] text-ok">
-          Finalizadas: {counts.finished}
-          {counts.notDone > 0 && (
+          Finalizadas: {finished}
+          {notDone > 0 && (
             <span className="text-danger" title="Finalizadas sem o serviço feito (cliente cancelou, não localizado, desistência…)">
               {' '}
-              ({counts.notDone} não realizadas)
+              ({notDone} não realizadas)
             </span>
           )}
         </span>

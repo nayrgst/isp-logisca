@@ -277,3 +277,36 @@ model HubsoftTransfer {
   @@index([dateKey])
   @@map("hubsoft_transfers")
 }
+
+// Registro da carga do dia: cada OS que esteve na carga de um técnico, para um
+// dia, com quando entrou, o que ele fez e como saiu. O Hubsoft só mostra o
+// agora (e apaga finalizadas em 48h); é daqui que sai a carga do dia, a carga
+// das 7h e o histórico para conferir o técnico. Guarda uma cópia dos dados da
+// OS porque a linha em hubsoft_orders some.
+model HubsoftLoadEntry {
+  id                  String        @id @default(cuid())
+  technicianHubsoftId Int
+  orderId             Int
+  dateKey             String // dia da carga (YYYY-MM-DD)
+  orderNumber         String
+  typeDescription     String?
+  clientName          String?
+  cityName            String?
+  enteredAt           DateTime // primeira coleta em que estava com ele para este dia
+  enteredStage        HubsoftStage // REAGENDADA: já entrou como aguardando agendamento
+  lastStage           HubsoftStage
+  actedAt             DateTime? // primeira vez que ele mexeu (reservou, iniciou, posicionou, finalizou)
+  positionedAt        DateTime? // ficou aguardando agendamento com ele
+  finishedAt          DateTime?
+  closureReason       String?
+  leftAt              DateTime? // saiu da carga dele para este dia
+  exitKind            String? // TRANSFERIDA | REAGENDADA | FINALIZADA_OUTRO | REMOVIDA
+  exitTo              String? // ids de quem ficou com ela (TRANSFERIDA/FINALIZADA_OUTRO) ou a nova data
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@unique([technicianHubsoftId, orderId, dateKey])
+  @@index([dateKey])
+  @@index([technicianHubsoftId, actedAt])
+  @@map("hubsoft_load_entries")
+}

@@ -28,6 +28,7 @@ import {
 } from '@/lib/hubsoft/parse';
 import { ACTIVE_STAGES } from '@/lib/hubsoft/stages';
 import { getTodayDateKey } from '@/lib/schedule';
+import { syncLoadLedger, type LedgerOrder } from '@/lib/hubsoft/loadLedger';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
 import { regionalForColumnName, splitCityLabel } from '@/lib/hubsoft/locations';
 
@@ -618,6 +619,7 @@ async function syncOrders(
   const unchangedIds: number[] = [];
   const reschedules: Prisma.HubsoftRescheduleCreateManyInput[] = [];
   const transfers: Prisma.HubsoftTransferCreateManyInput[] = [];
+  const ledgerOrders: LedgerOrder[] = [];
   let rescheduledWithoutTech = 0;
 
   for (const order of orders) {
@@ -627,6 +629,22 @@ async function syncOrders(
     const lastTechnicianIds = current.length > 0 ? current : previous?.lastTechnicianIds ?? [];
     const assignedHubsoftIds = current.length > 0 ? current : lastTechnicianIds;
     if (current.length === 0 && assignedHubsoftIds.length > 0) rescheduledWithoutTech++;
+    ledgerOrders.push({
+      id: order.id,
+      number: order.number,
+      status: order.status,
+      stage: order.stage,
+      typeDescription: order.typeDescription,
+      clientName: order.clientName,
+      cityName: order.cityName,
+      scheduledDateKey: order.scheduledDateKey,
+      finishedAt: order.finishedAt,
+      finishedDateKey: order.finishedDateKey,
+      closureReason: order.closureReason,
+      technicianHubsoftIds: current,
+      assignedHubsoftIds,
+      previousAssignedHubsoftIds: previous ? previous.assignedHubsoftIds : null,
+    });
 
     // Regional pelo LOCAL da OS (tabela de cidades/bairros → coluna); sem
     // endereço, cai na regional do técnico.
@@ -732,6 +750,7 @@ async function syncOrders(
   if (transfers.length > 0) {
     await prisma.hubsoftTransfer.createMany({ data: transfers, skipDuplicates: true });
   }
+  const ledger = await syncLoadLedger(ledgerOrders, todayKey, now);
   // Histórico de reagendadas e transferidas: o mesmo período que o coletor consulta.
   const historyLimit = new Date(now.getTime() - RESCHEDULE_RETENTION_MS);
   await prisma.hubsoftReschedule.deleteMany({ where: { createdAt: { lt: historyLimit } } });
@@ -752,6 +771,8 @@ async function syncOrders(
     rescheduledWithoutTech,
     rescheduledFromDay: reschedules.length,
     transferred: transfers.length,
+    ledgerEntered: ledger.entered,
+    ledgerChanged: ledger.changed,
   };
 }
 

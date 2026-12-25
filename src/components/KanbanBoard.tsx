@@ -38,7 +38,9 @@ import {
   type BoardFilters,
   getCellLoad,
   getTechnicianLoad,
-  isIdleHubsoftCell,
+  isParkedHubsoftCell,
+  getCellWaiting,
+  isUnconfirmedHubsoftCell,
 } from '@/lib/board';
 import { isSerraDouradaCityName } from '@/lib/support';
 import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
@@ -335,20 +337,26 @@ export function KanbanBoard({
         // Sem OS na carga: sai da coluna da cidade e aparece no card do fim
         // da regional (o de Ausentes). Só na tela: a lotação não muda.
         // O card INFRA fica com todos os de infra, com ou sem OS.
+        // Sem confirmação (tem OS, nenhuma atividade depois das 8h30) também
+        // vai para lá, numa seção própria.
         const idleCells =
-          city.isVirtual || isInfraCityName(city.name) ? [] : visibleCells.filter(isIdleHubsoftCell);
+          city.isVirtual || isInfraCityName(city.name) ? [] : visibleCells.filter(isParkedHubsoftCell);
 
         return {
           city,
           cells: city.isVirtual ? visibleCells : visibleCells.filter((cell) => !idleCells.includes(cell)),
-          idleCells: idleCells.map((cell) => ({ cell, cityName: city.name.split(' · ')[0] })),
+          idleCells: idleCells.map((cell) => ({
+            cell,
+            cityName: city.name.split(' · ')[0],
+            unconfirmed: isUnconfirmedHubsoftCell(cell),
+          })),
           supportTechnicians,
           supportCity: supportCityByRegional.get(city.regional) ?? null,
         };
       });
 
     // Junta os "sem OS" de cada regional no card de Ausentes dela (último da regional).
-    const idleByRegional = new Map<string, Array<{ cell: TechnicianCell; cityName: string }>>();
+    const idleByRegional = new Map<string, Array<{ cell: TechnicianCell; cityName: string; unconfirmed: boolean }>>();
     for (const entry of entries) {
       if (entry.city.isVirtual || entry.idleCells.length === 0) continue;
       idleByRegional.set(entry.city.regional, [
@@ -558,11 +566,16 @@ export function KanbanBoard({
         };
         pushGroup('AUSENTES', absentCells);
         pushGroup('SEM CIDADE NA REGIONAL', homelessCells);
-        if (idleCells.length > 0) {
+        for (const [label, unconfirmed] of [['SEM CONFIRMAÇÃO', true], ['SEM OS NA CARGA', false]] as const) {
+          const section = idleCells.filter((item) => item.unconfirmed === unconfirmed);
+          if (section.length === 0) continue;
           if (lines.length > 2) lines.push('');
-          lines.push(`*[SEM OS NA CARGA]* (${idleCells.reduce((n, { cell }) => n + cell.technicians.length, 0)})`);
-          idleCells.forEach(({ cell, cityName }) =>
-            lines.push(`• ${cell.technicians.map(memberText).join(' + ')} (${cityName})`)
+          lines.push(`*[${label}]* (${section.reduce((n, { cell }) => n + cell.technicians.length, 0)})`);
+          section.forEach(({ cell, cityName }) =>
+            lines.push(
+              `• ${cell.technicians.map(memberText).join(' + ')} (${cityName})` +
+                (unconfirmed ? ` - ${getCellWaiting(cell)} OS na carga` : '')
+            )
           );
         }
         return lines.join('\n').trimEnd();
@@ -700,6 +713,26 @@ export function KanbanBoard({
     }
   }
 
+  // Técnicos das colunas visíveis sem confirmação (depois das 8h30) ou
+  // ausentes com OS na carga: aviso no topo para a conferência.
+  const ledgerAlerts = (() => {
+    let unconfirmed = 0;
+    let absentWithOrders = 0;
+    let red = false;
+    for (const { city } of visibleCityEntries) {
+      for (const technician of city.technicians) {
+        const ledger = technician.hubsoft?.ledger;
+        if (!ledger) continue;
+        const open = ledger.entries.some((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
+        if (ledger.status === 'SEM_CONFIRMACAO' && ledger.alert) unconfirmed++;
+        else if (ledger.status === 'AUSENTE' && open && ledger.alert) absentWithOrders++;
+        else continue;
+        if (ledger.alert === 'RED') red = true;
+      }
+    }
+    return { unconfirmed, absentWithOrders, red };
+  })();
+
   function handleDragStart(event: DragStartEvent) {
     const cell = findCellById(String(event.active.id));
     if (cell && isScheduleReadOnly) return;
@@ -720,7 +753,7 @@ export function KanbanBoard({
     // ele aparece), não na cidade em que esse card está lotado.
     const overCell = findCellById(overId);
     const overCity = cities.find((city) => city.id === targetCityId);
-    if (overCell && overCity && !overCity.isVirtual && !isInfraCityName(overCity.name) && isIdleHubsoftCell(overCell)) {
+    if (overCell && overCity && !overCity.isVirtual && !isInfraCityName(overCity.name) && isParkedHubsoftCell(overCell)) {
       const absentColumn = cities.find((city) => city.isVirtual && city.regional === overCity.regional);
       if (absentColumn) {
         moveCell(String(active.id), absentColumn.id);
@@ -780,7 +813,7 @@ export function KanbanBoard({
     // Quem aparece em "Sem OS na carga" continua sendo da cidade dele. Soltar
     // numa cidade (até na própria) fixa o técnico ali; sem isso nada mudava
     // e ele voltava para o Ausente.
-    const pinIds = !targetEntry.city.isVirtual && isIdleHubsoftCell(movedCell)
+    const pinIds = !targetEntry.city.isVirtual && isParkedHubsoftCell(movedCell)
       ? new Set(movedCell.technicians.map((technician) => technician.id))
       : undefined;
 
@@ -848,7 +881,7 @@ export function KanbanBoard({
           .filter(
             (cell) =>
               cellIds.has(cell.id) &&
-              (entry.city.id !== targetCityId || (!entry.city.isVirtual && isIdleHubsoftCell(cell)))
+              (entry.city.id !== targetCityId || (!entry.city.isVirtual && isParkedHubsoftCell(cell)))
           )
           .map((cell) => ({ cell, entry }))
       );
@@ -857,7 +890,7 @@ export function KanbanBoard({
       ? undefined
       : new Set(
           moving
-            .filter(({ cell }) => isIdleHubsoftCell(cell))
+            .filter(({ cell }) => isParkedHubsoftCell(cell))
             .flatMap(({ cell }) => cell.technicians.map((technician) => technician.id))
         );
 
@@ -1031,7 +1064,7 @@ export function KanbanBoard({
       if (!canManage && source.isVirtual) return [];
 
       const cell = findCellById(cellId);
-      const showsAsAbsent = Boolean(cell && !source.isVirtual && !isInfraCityName(source.name) && isIdleHubsoftCell(cell));
+      const showsAsAbsent = Boolean(cell && !source.isVirtual && !isInfraCityName(source.name) && isParkedHubsoftCell(cell));
 
       return cities
         .filter((city) => city.regional === source.regional && (canManage || !city.isVirtual))
@@ -1320,6 +1353,18 @@ export function KanbanBoard({
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
+        {ledgerAlerts.unconfirmed + ledgerAlerts.absentWithOrders > 0 && (
+          <span
+            className={`rounded-control border px-2 py-0.5 text-xs font-medium ${
+              ledgerAlerts.red ? 'border-danger/50 bg-danger/10 text-danger' : 'border-warn/50 bg-warn/10 text-warn'
+            }`}
+            title="Técnicos com OS na carga que não contam para ninguém até alguém conferir: veja as seções do card Ausente."
+          >
+            ⚠ {ledgerAlerts.unconfirmed > 0 && `${ledgerAlerts.unconfirmed} sem confirmação`}
+            {ledgerAlerts.unconfirmed > 0 && ledgerAlerts.absentWithOrders > 0 && ' · '}
+            {ledgerAlerts.absentWithOrders > 0 && `${ledgerAlerts.absentWithOrders} ausentes com OS`}
+          </span>
+        )}
         <div className="ml-auto">
           {isChangingDate ? (
             <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">

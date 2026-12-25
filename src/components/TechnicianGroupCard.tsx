@@ -11,7 +11,7 @@ import {
   updateTechnicianGroupSupportCity,
   updateTechnicianPair,
 } from '@/app/actions/technician';
-import { getCellHubsoft, getCellOperations, getOSLoad } from '@/lib/board';
+import { getCellHubsoft, getCellLedger, getCellOperations, getOSLoad } from '@/lib/board';
 import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
 import { isBottleneck } from '@/lib/hubsoft/stages';
 import { formatTechnicianCode, shortTechnicianName } from '@/lib/technician';
@@ -563,6 +563,7 @@ export function TechnicianGroupCard({
         <HubsoftTechnicianPanel
           orders={cellHubsoft.orders}
           counts={cellHubsoft.counts}
+          ledger={getCellLedger(cell)}
           removableFrom={
             isSupervisor && !readOnly
               ? (order) =>

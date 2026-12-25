@@ -1,6 +1,7 @@
 import type { Role, TechnicianType } from '@prisma/client';
 import type { Regional } from '@/lib/regional';
 import type { HubsoftCounts, HubsoftOrderView } from '@/lib/hubsoft/stages';
+import type { TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 export type { Role, Regional, TechnicianType };
 
@@ -71,6 +72,10 @@ export interface TechnicianHubsoft {
   counts: HubsoftCounts;
   /** Todas as OS do dia, antes de esconder as opcionais (preenchido no quadro). */
   sourceOrders?: HubsoftOrderView[];
+  /** Carga do dia pelo registro do ISP: situação do técnico e cada OS que passou por ele. */
+  ledger?: TechnicianDayLedger;
+  /** Chave "mostrar opcionais" com que o quadro montou a visão (preenchido no quadro). */
+  showOptional?: boolean;
 }
 
 /** Área (INFRA/IRR/ANQ) e vínculo (CLT/TER) lidos do nome do técnico no Hubsoft. */
