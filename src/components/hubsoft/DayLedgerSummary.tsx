@@ -1,6 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
+import { useNow } from '@/lib/useNow';
+import type { HubsoftOrderView, HubsoftStageKey } from '@/lib/hubsoft/stages';
 import {
   OPEN_LOAD_KINDS,
   OUTCOME_LABELS,
@@ -16,6 +19,43 @@ interface Props {
   summary: Summary;
   entries: LedgerEntryView[];
   isToday: boolean;
+  /** OS do card (as do "Ver OS"): o histórico mostra os detalhes delas. */
+  orders?: HubsoftOrderView[];
+}
+
+const ACTIVE_STAGES = new Set(['NAO_EXECUTADA', 'RESERVADA', 'EM_EXECUCAO']);
+
+/* A OS do histórico no formato do "Ver OS": a do card, se ainda estiver nele;
+   senão, montada com o que o registro guardou (número, tipo, cliente, cidade). */
+function orderFromEntry(entry: LedgerEntryView, live: HubsoftOrderView | undefined): HubsoftOrderView {
+  if (live) return live;
+  const stage: HubsoftStageKey =
+    entry.outcome === 'REAGENDADA' || entry.outcome === 'POSICIONADA'
+      ? 'REAGENDADA'
+      : entry.outcome === 'PENDENTE' || entry.outcome === 'TRANSFERIDA' || entry.outcome === 'REMOVIDA'
+        ? ACTIVE_STAGES.has(entry.stage)
+          ? (entry.stage as HubsoftStageKey)
+          : 'NAO_EXECUTADA'
+        : 'FINALIZADA';
+  return {
+    id: entry.orderId,
+    number: entry.number,
+    stage,
+    type: entry.type,
+    clientCode: null,
+    clientName: entry.clientName,
+    address: entry.cityName,
+    cityName: entry.cityName,
+    reference: null,
+    shift: null,
+    scheduledAt: null,
+    startedAt: null,
+    finishedAt: stage === 'FINALIZADA' ? entry.outcomeAt : null,
+    closureReason: entry.closureReason,
+    mapsQuery: null,
+    fromLastTechnician: false,
+    category: entry.category,
+  };
 }
 
 const time = (iso: string | null) =>
@@ -75,8 +115,10 @@ function OpenLoadKinds({ entries }: { entries: LedgerEntryView[] }) {
 
 /* Carga do dia pelo registro do ISP: o total que esteve com o técnico (não
    diminui), como cada OS terminou, a situação dele e o histórico. */
-export function DayLedgerSummary({ status, alert, summary, entries, isToday }: Props) {
+export function DayLedgerSummary({ status, alert, summary, entries, isToday, orders = [] }: Props) {
   const [showHistory, setShowHistory] = useState(false);
+  const now = useNow();
+  const liveById = new Map(orders.map((order) => [order.id, order]));
   const alertTone = alert === 'RED' ? 'border-danger/50 bg-danger/10 text-danger' : 'border-warn/50 bg-warn/10 text-warn';
 
   let statusLine: string | null = null;
@@ -162,23 +204,26 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday }: P
                       : 'saiu antes de validar (não contou)'
                     : null;
                 return (
-                  <li key={entry.orderId} className="rounded-control border border-line bg-canvas/40 px-1.5 py-1">
-                    <p className="truncate text-ink">
-                      OS {entry.number} · {entry.type ?? 'sem tipo'}
-                    </p>
-                    <p className="text-ink-subtle">
-                      entrou {time(entry.enteredAt)}
-                      {entry.atStart && ' (estava às 7h)'} ·{' '}
-                      <span className={`font-medium ${OUTCOME_TONE[entry.outcome]}`}>
-                        {OUTCOME_LABELS[entry.outcome]}
-                        {entry.outcome === 'PENDENTE' && STAGE_LABELS[entry.stage] ? ` (${STAGE_LABELS[entry.stage]})` : ''}
-                      </span>
-                      {entry.outcomeAt && ` ${time(entry.outcomeAt)}`}
-                      {entry.exitLabel && ` ${entry.outcome === 'REAGENDADA' ? '' : '→ '}${entry.exitLabel}`}
-                      {entry.closureReason && entry.outcome !== 'PENDENTE' && ` · ${entry.closureReason}`}
-                    </p>
-                    {notCounted && <p className="text-warn">{notCounted}</p>}
-                  </li>
+                  <HubsoftOrderRow
+                    key={entry.orderId}
+                    order={orderFromEntry(entry, liveById.get(entry.orderId))}
+                    now={now}
+                    footer={
+                      <>
+                        <span className="text-ink-muted">{entry.type ?? 'sem tipo'}</span>
+                        {' · '}entrou {time(entry.enteredAt)}
+                        {entry.atStart && ' (estava às 7h)'} ·{' '}
+                        <span className={`font-medium ${OUTCOME_TONE[entry.outcome]}`}>
+                          {OUTCOME_LABELS[entry.outcome]}
+                          {entry.outcome === 'PENDENTE' && STAGE_LABELS[entry.stage] ? ` (${STAGE_LABELS[entry.stage]})` : ''}
+                        </span>
+                        {entry.outcomeAt && ` ${time(entry.outcomeAt)}`}
+                        {entry.exitLabel && ` ${entry.outcome === 'REAGENDADA' ? '' : '→ '}${entry.exitLabel}`}
+                        {entry.closureReason && entry.outcome !== 'PENDENTE' && ` · ${entry.closureReason}`}
+                        {notCounted && <span className="block text-warn">{notCounted}</span>}
+                      </>
+                    }
+                  />
                 );
               })}
             </ul>

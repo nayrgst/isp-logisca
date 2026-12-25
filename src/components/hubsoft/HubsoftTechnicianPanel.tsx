@@ -54,6 +54,7 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }
           summary={ledger.summary}
           entries={ledger.entries}
           isToday={ledger.alert !== null || ledger.status !== 'SEM_CONFIRMACAO'}
+          orders={orders}
         />
       ) : (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">

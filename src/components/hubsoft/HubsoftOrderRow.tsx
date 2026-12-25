@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import {
   formatDuration,
@@ -31,11 +31,13 @@ interface Props {
   now: number;
   /** Botão nos detalhes (ex.: "Tirar da carga", "Devolver"). Só para supervisor/admin. */
   action?: { label: string; title?: string; onClick: () => void; disabled?: boolean };
+  /** Linha sempre visível embaixo da OS (ex.: o que aconteceu com ela no dia). */
+  footer?: ReactNode;
 }
 
 /* Uma OS do Hubsoft no card: situação, endereço, horário. Clicar abre os
    detalhes (número com copiar, cliente, tipo, turno, Google Maps). */
-export function HubsoftOrderRow({ order, now, action }: Props) {
+export function HubsoftOrderRow({ order, now, action, footer }: Props) {
   const [open, setOpen] = useState(false);
   const { showToast } = useToast();
   const tone = STAGE_TONES[order.stage];
@@ -222,6 +224,7 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
           )}
         </div>
       )}
+      {footer && <div className="border-t border-line px-2 py-1 text-[10px] text-ink-subtle">{footer}</div>}
     </li>
   );
 }
