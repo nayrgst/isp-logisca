@@ -688,42 +688,46 @@ export function KanbanBoard({
     }
   }
 
-  // Relatório do dia (só Field e Delivery, sem corretivas e sem infra): a
-  // regional completa ou uma cidade dela.
+  // Relatório do dia (só Field e Delivery, sem corretivas e sem infra) das
+  // regionais da visão. Ignora os filtros da tela (vínculo, área, busca): vale
+  // sempre a regional/cidade inteira.
   const reportRegionals = useMemo(() => {
+    const shown = new Set(visibleCityEntries.map(({ city }) => city.regional));
     const byRegional = new Map<string, string[]>();
-    for (const { city } of visibleCityEntries) {
+    for (const { city } of cityEntries) {
+      if (!shown.has(city.regional)) continue;
       const cities = byRegional.get(city.regional) ?? [];
       if (!city.isVirtual) cities.push(city.name.split(' · ')[0]);
       byRegional.set(city.regional, cities);
     }
     return Array.from(byRegional, ([regional, cities]) => ({ regional, cities }));
-  }, [visibleCityEntries]);
+  }, [cityEntries, visibleCityEntries]);
 
-  async function handleCopyReport(regional: string, cityName: string | null) {
+  async function handleCopyReport(selection: { regionals: string[]; cities: Array<{ regional: string; city: string }> }) {
     const date = formatDateKeyBR(dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR());
-    const entries = visibleCityEntries.filter(({ city }) => city.regional === regional);
-    const techniciansOf = (name: string | null) =>
-      entries
-        .flatMap(({ city, cells, idleCells }) => [
-          ...(name === null || (!city.isVirtual && city.name.split(' · ')[0] === name) ? cells : []),
-          ...idleCells.filter((idle) => name === null || idle.cityName === name).map(({ cell }) => cell),
-        ])
-        .flatMap((cell) => cell.technicians);
-    const report = (name: string | null) =>
-      buildReportText({ regional, city: name, date, data: buildReportData(techniciansOf(name)) });
+    const techniciansOf = (regional: string, cityName: string | null) =>
+      cityEntries
+        .filter(
+          ({ city }) =>
+            city.regional === regional && (cityName === null || (!city.isVirtual && city.name.split(' · ')[0] === cityName))
+        )
+        .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians));
+    const report = (regional: string, cityName: string | null) =>
+      buildReportText({ regional, city: cityName, date, data: buildReportData(techniciansOf(regional, cityName)) });
 
-    // Regional completa: o total da regional e, embaixo, cada cidade com OS.
-    let text = report(cityName);
-    if (cityName === null) {
-      const cities = (reportRegionals.find((item) => item.regional === regional)?.cities ?? []).filter(
-        (name) => buildReportData(techniciansOf(name)).total > 0
-      );
-      text = [text, ...cities.map(report)].join('\n\n____________________________________________\n\n');
-    }
+    const parts = [
+      ...selection.regionals.map((regional) => report(regional, null)),
+      ...selection.cities.map(({ regional, city }) => report(regional, city)),
+    ];
+    if (parts.length === 0) return;
     try {
-      await navigator.clipboard.writeText(text);
-      showToast(cityName ? `Relatório de ${cityName} copiado!` : `Relatório da ${regional} e das cidades copiado!`, 'success');
+      await navigator.clipboard.writeText(parts.join('\n\n____________________________________________\n\n'));
+      showToast(
+        selection.cities.length > 0
+          ? `Relatório de ${selection.cities.length === 1 ? selection.cities[0].city : `${selection.cities.length} cidades`} copiado!`
+          : 'Relatório da regional copiado!',
+        'success'
+      );
     } catch {
       showToast('Não foi possível copiar.', 'error');
     }

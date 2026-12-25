@@ -3,16 +3,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 
+type CityPick = { regional: string; city: string };
+
 interface Props {
   /** Regionais da visão com as cidades de cada uma. */
   regionals: Array<{ regional: string; cities: string[] }>;
-  /** city null = regional completa. */
-  onPick: (regional: string, city: string | null) => void;
+  onPick: (selection: { regionals: string[]; cities: CityPick[] }) => void;
 }
 
-/* Botão "Copiar relatório": escolhe a regional completa ou uma cidade. */
+/* Botão "Copiar relatório" com dois tipos separados:
+   - Regional: só os números da regional inteira;
+   - Cidades: marca uma ou várias cidades e copia o relatório de cada uma. */
 export function ReportMenu({ regionals, onPick }: Props) {
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,10 +35,28 @@ export function ReportMenu({ regionals, onPick }: Props) {
     };
   }, [open]);
 
-  function pick(regional: string, city: string | null) {
+  const keyOf = (regional: string, city: string) => `${regional}|${city}`;
+  const toggle = (key: string) =>
+    setSelected((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
+
+  function copyRegional(regional: string) {
     setOpen(false);
-    onPick(regional, city);
+    onPick({ regionals: [regional], cities: [] });
   }
+
+  function copyCities() {
+    const cities = regionals.flatMap(({ regional, cities: names }) =>
+      names.filter((city) => selected.includes(keyOf(regional, city))).map((city) => ({ regional, city }))
+    );
+    if (cities.length === 0) return;
+    setOpen(false);
+    onPick({ regionals: [], cities });
+  }
+
+  const selectedCount = regionals.reduce(
+    (sum, { regional, cities }) => sum + cities.filter((city) => selected.includes(keyOf(regional, city))).length,
+    0
+  );
 
   return (
     <div ref={ref} className="relative">
@@ -44,7 +66,7 @@ export function ReportMenu({ regionals, onPick }: Props) {
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}
         className="gap-1.5"
-        title="Relatório do dia da regional completa ou de uma cidade"
+        title="Relatório do dia: da regional ou de cidades específicas"
       >
         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
           <path
@@ -57,28 +79,63 @@ export function ReportMenu({ regionals, onPick }: Props) {
         Copiar relatório
       </Button>
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-2 max-h-[70vh] w-64 animate-pop overflow-y-auto rounded-panel border border-line-strong bg-overlay p-1.5 shadow-popover">
-          {regionals.map(({ regional, cities }) => (
-            <div key={regional} className="mb-1.5 last:mb-0">
+        <div className="absolute right-0 top-full z-40 mt-2 flex max-h-[75vh] w-72 animate-pop flex-col rounded-panel border border-line-strong bg-overlay shadow-popover">
+          <div className="border-b border-line p-2">
+            <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">Regional</p>
+            {regionals.map(({ regional }) => (
               <button
+                key={regional}
                 type="button"
-                onClick={() => pick(regional, null)}
+                onClick={() => copyRegional(regional)}
                 className="w-full rounded-control px-2 py-1.5 text-left text-xs font-semibold text-ink transition-colors hover:bg-ink/5"
               >
-                {regional} · regional completa + cidades
+                Copiar relatório da {regional}
               </button>
-              {cities.map((city) => (
-                <button
-                  key={city}
-                  type="button"
-                  onClick={() => pick(regional, city)}
-                  className="w-full rounded-control px-2 py-1 pl-4 text-left text-xs text-ink-muted transition-colors hover:bg-ink/5 hover:text-ink"
-                >
-                  {city}
-                </button>
-              ))}
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">Cidades</p>
+            {regionals.map(({ regional, cities }) => (
+              <div key={regional} className="mb-1.5 last:mb-0">
+                {regionals.length > 1 && <p className="px-1 text-[10px] font-medium text-ink-muted">{regional}</p>}
+                {cities.map((city) => {
+                  const key = keyOf(regional, city);
+                  return (
+                    <label
+                      key={key}
+                      className="flex cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-xs text-ink-muted transition-colors hover:bg-ink/5 hover:text-ink"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(key)}
+                        onChange={() => toggle(key)}
+                        className="accent-brand"
+                      />
+                      {city}
+                    </label>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-line p-2">
+            <Button size="sm" onClick={copyCities} disabled={selectedCount === 0} className="flex-1">
+              {selectedCount === 0
+                ? 'Marque as cidades'
+                : `Copiar ${selectedCount === 1 ? '1 cidade' : `${selectedCount} cidades`}`}
+            </Button>
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelected([])}
+                className="text-[11px] text-ink-subtle transition-colors hover:text-ink"
+              >
+                Limpar
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
