@@ -14,6 +14,8 @@ import { OS_VISUALS, OS_VISUAL_ORDER, type OSVisualKey } from '@/lib/osVisuals';
 import { Badge } from '@/components/ui/Badge';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
+import { buildCityReportText, buildReportData, todayDateKeyBR } from '@/lib/hubsoft/report';
+import { formatDateKeyBR } from '@/lib/schedule';
 import type { CityWithTechnicians, TechnicianCell, TechnicianWithCity } from '@/types';
 
 interface Props {
@@ -71,6 +73,22 @@ export function CityColumn({
   const [isPending, startTransition] = useTransition();
   const askConfirm = useConfirm();
   const { showToast } = useToast();
+
+  async function copyReport() {
+    const [name, regionalSuffix] = city.name.split(' · ');
+    const text = buildCityReportText({
+      regional: regionalSuffix ?? city.regional,
+      city: name,
+      date: formatDateKeyBR(scheduleDate ?? todayDateKeyBR()),
+      data: buildReportData(cells.flatMap((cell) => cell.technicians)),
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Relatório de ${name} copiado!`, 'success');
+    } catch {
+      showToast('Não foi possível copiar.', 'error');
+    }
+  }
   const [absentSearch, setAbsentSearch] = useState('');
   const filteredCells = useMemo(() => {
     if (!city.isVirtual) return cells;
@@ -207,6 +225,24 @@ export function CityColumn({
             {city.name}
           </h3>
           <div className="flex items-center gap-1.5">
+            {!city.isVirtual && (
+              <button
+                type="button"
+                onClick={copyReport}
+                title="Copiar relatório do dia desta cidade (Field e Delivery, sem corretivas)"
+                aria-label={`Copiar relatório de ${city.name}`}
+                className="rounded-control p-1 text-ink-subtle transition-colors hover:bg-ink/5 hover:text-ink"
+              >
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                  />
+                </svg>
+              </button>
+            )}
             <Badge>{visibleTechs.length} téc.</Badge>
             {supportTechnicians.length > 0 && (
               <Badge tone="support">{supportTechnicians.length} apoio</Badge>

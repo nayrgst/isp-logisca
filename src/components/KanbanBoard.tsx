@@ -48,6 +48,7 @@ import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
 import { getAbsenceLabel, isAbsenceReason } from '@/lib/absence';
 import { formatDateKeyBR, startsWithEveryoneAbsent } from '@/lib/schedule';
 import { useStoredState } from '@/lib/useStoredState';
+import { buildRegionalReportText, buildReportData, todayDateKeyBR } from '@/lib/hubsoft/report';
 import {
   DEFAULT_REGIONAL_VIEW,
   parseRegionalSelection,
@@ -65,7 +66,7 @@ import {
   type StatusFilter,
 } from '@/lib/hubsoft/stages';
 import { ProfileFilterChips } from '@/components/hubsoft/ProfileFilterChips';
-import { HubsoftSummaryBar } from '@/components/hubsoft/HubsoftSummaryBar';
+import { HubsoftSummaryBar, type SummaryOrder } from '@/components/hubsoft/HubsoftSummaryBar';
 import {
   UnassignedOrdersPanel,
   type UnassignedOrder,
@@ -461,6 +462,33 @@ export function KanbanBoard({
     };
   }, [visiblePrimaryCells, visibleTechnicians]);
 
+  // OS do resumo do topo com o técnico e onde o card dele está (para achar a OS
+  // ao clicar num número): cidade, Ausente ou as seções do card Ausente.
+  const summaryOrders = useMemo(() => {
+    const byId = new Map<number, SummaryOrder>();
+    const add = (cell: TechnicianCell, location: string) => {
+      for (const technician of cell.technicians) {
+        const name = technician.displayName ?? technician.name;
+        for (const order of technician.hubsoft?.orders ?? []) {
+          const current = byId.get(order.id);
+          if (current) {
+            if (!current.technicians.includes(name)) current.technicians.push(name);
+          } else {
+            byId.set(order.id, { order, technicians: [name], location });
+          }
+        }
+      }
+    };
+    for (const { city, cells, idleCells } of visibleCityEntries) {
+      const cityLabel = city.isVirtual ? `Ausente · ${city.regional}` : city.name;
+      for (const cell of cells) add(cell, cityLabel);
+      for (const idle of idleCells) {
+        add(idle.cell, `Ausente · ${city.regional} → ${idle.unconfirmed ? 'Sem confirmação' : 'Sem OS na carga'} (${idle.cityName})`);
+      }
+    }
+    return Array.from(byId.values());
+  }, [visibleCityEntries]);
+
   const currentRegionalLabel = useMemo(() => {
     if (isSupervisor) {
       return visibleCityEntries[0]?.city.regional ?? '';
@@ -654,6 +682,35 @@ export function KanbanBoard({
     try {
       await navigator.clipboard.writeText(buildLoadText());
       showToast('Carga copiada!', 'success');
+    } catch {
+      showToast('Não foi possível copiar.', 'error');
+    }
+  }
+
+  // Relatório geral do dia: uma parte por regional visível (cidades, total e
+  // tipos; só Field e Delivery, sem corretivas).
+  async function handleCopyReport() {
+    const dateKey = dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR();
+    const byRegional = new Map<string, typeof visibleCityEntries>();
+    for (const entry of visibleCityEntries) {
+      byRegional.set(entry.city.regional, [...(byRegional.get(entry.city.regional) ?? []), entry]);
+    }
+    const ledgersOf = (cells: TechnicianCell[]) => cells.flatMap((cell) => cell.technicians);
+    const parts = Array.from(byRegional, ([regional, entries]) =>
+      buildRegionalReportText({
+        regional,
+        date: formatDateKeyBR(dateKey),
+        cities: entries
+          .filter(({ city }) => !city.isVirtual)
+          .map(({ city, cells }) => ({ name: city.name.split(' · ')[0], data: buildReportData(ledgersOf(cells)) })),
+        total: buildReportData(
+          entries.flatMap(({ cells, idleCells }) => ledgersOf([...cells, ...idleCells.map(({ cell }) => cell)]))
+        ),
+      })
+    );
+    try {
+      await navigator.clipboard.writeText(parts.join('\n____________________________________________\n\n'));
+      showToast('Relatório copiado!', 'success');
     } catch {
       showToast('Não foi possível copiar.', 'error');
     }
@@ -1289,6 +1346,23 @@ export function KanbanBoard({
             </svg>
             Copiar carga
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleCopyReport}
+            className="gap-1.5"
+            title="Relatório do dia da regional: cidades, total e tipos (Field e Delivery, sem corretivas). O de uma cidade fica no ícone do topo da coluna."
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+              />
+            </svg>
+            Copiar relatório
+          </Button>
           {isAdmin && (
             <Button
               variant="outline"
@@ -1350,7 +1424,7 @@ export function KanbanBoard({
         {stats.hasHubsoft && (
           <>
             <span aria-hidden className="h-4 w-px bg-line-strong" />
-            <HubsoftSummaryBar counts={stats.hubsoft} />
+            <HubsoftSummaryBar counts={stats.hubsoft} orders={summaryOrders} />
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
