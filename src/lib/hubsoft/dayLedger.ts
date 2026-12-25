@@ -90,7 +90,7 @@ export interface DayLedgerSummary {
   /** Na carga mas sem contar (técnico sem confirmação ou ausente). */
   waiting: number;
   enteredWaiting: number;
-  load: { field: number; delivery: number; pickup: number; door: number };
+  load: { field: number; delivery: number; pickup: number; door: number; corrective: number };
 }
 
 /** A entrada soma na carga do dia do técnico. */
@@ -114,7 +114,7 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     validating: 0,
     waiting: 0,
     enteredWaiting: 0,
-    load: { field: 0, delivery: 0, pickup: 0, door: 0 },
+    load: { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 },
   };
   for (const entry of ledger.entries) {
     // Retirada/liberação de porta seguem nos quadros RETIRADA e LIB. PORTA
@@ -136,6 +136,7 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     if (kind === 'PICKUP') summary.load.pickup++;
     else if (kind === 'DOOR') summary.load.door++;
     else if (kind === 'DELIVERY') summary.load.delivery++;
+    else if (kind === 'CORRECTIVE') summary.load.corrective++;
     else summary.load.field++;
     if (hidden) continue;
     summary.total++;
@@ -301,12 +302,13 @@ export function resolveDayStatus(input: {
 export const OPEN_LOAD_KINDS: { kind: LoadKind; label: string; main: boolean }[] = [
   { kind: 'FIELD', label: 'Field', main: true },
   { kind: 'DELIVERY', label: 'Delivery', main: true },
+  { kind: 'CORRECTIVE', label: 'Corretiva', main: true },
   { kind: 'PICKUP', label: 'Retirada', main: false },
   { kind: 'DOOR', label: 'Lib. porta', main: false },
 ];
 
 export function openLoadByKind(entries: LedgerEntryView[]): Record<LoadKind, number> {
-  const counts: Record<LoadKind, number> = { FIELD: 0, DELIVERY: 0, PICKUP: 0, DOOR: 0 };
+  const counts: Record<LoadKind, number> = { FIELD: 0, DELIVERY: 0, PICKUP: 0, DOOR: 0, CORRECTIVE: 0 };
   const seen = new Set<number>();
   for (const entry of entries) {
     if (entry.outcome !== 'PENDENTE' || entry.enteredWaiting || seen.has(entry.orderId)) continue;

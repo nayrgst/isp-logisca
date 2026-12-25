@@ -181,6 +181,7 @@ export function withHubsoftView(technician: TechnicianWithCity, showOptional: bo
     osDelivery: load.delivery,
     osPickup: load.pickup,
     osDoorRelease: load.door,
+    osCorrective: load.corrective,
     hubsoft: { ...hubsoft, sourceOrders: source, orders, counts: countOrders(orders), showOptional },
   };
 }
@@ -198,6 +199,7 @@ export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean)
         osDelivery: ledgerLoad.delivery,
         osPickup: ledgerLoad.pickup,
         osDoorRelease: ledgerLoad.door,
+        osCorrective: ledgerLoad.corrective,
       })),
     };
   }
@@ -215,6 +217,7 @@ export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean)
       osDelivery: load.delivery,
       osPickup: load.pickup,
       osDoorRelease: load.door,
+      osCorrective: load.corrective,
     })),
   };
 }
@@ -236,7 +239,7 @@ export function isIdleHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
     mergeOrders(cell.technicians.map((technician) => technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders)),
     true
   );
-  return load.field + load.delivery + load.pickup + load.door === 0;
+  return load.field + load.delivery + load.pickup + load.door + load.corrective === 0;
 }
 
 /* Técnico (ou dupla) com OS na carga e sem confirmação de que está atuando
@@ -256,7 +259,7 @@ export function isParkedHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
 /** Carga do dia de uma dupla pelo registro, sem contar a mesma OS duas vezes. */
 function mergeLedgerLoad(cell: Pick<TechnicianCell, 'technicians'>, showOptional: boolean) {
   const seen = new Set<number>();
-  const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
+  const load = { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 };
   for (const technician of cell.technicians) {
     const ledger = technician.hubsoft?.ledger;
     if (!ledger) continue;
@@ -267,6 +270,7 @@ function mergeLedgerLoad(cell: Pick<TechnicianCell, 'technicians'>, showOptional
     load.delivery += part.delivery;
     load.pickup += part.pickup;
     load.door += part.door;
+    load.corrective += part.corrective;
   }
   return load;
 }
@@ -287,7 +291,7 @@ type OperationFlags = Pick<
 >;
 type OSCounts = Pick<
   TechnicianWithCity,
-  'osField' | 'osDelivery' | 'osPickup' | 'osDoorRelease' | 'osInternal'
+  'osField' | 'osDelivery' | 'osPickup' | 'osDoorRelease' | 'osInternal' | 'osCorrective'
 >;
 
 // Uma dupla atende uma operação se pelo menos um dos membros a possui
@@ -310,7 +314,9 @@ export function getOSLoad(counts: OSCounts, operations: OperationFlags) {
     (operations.canDelivery ? counts.osDelivery : 0) +
     (operations.canPickup ? counts.osPickup : 0) +
     (operations.canDoorRelease ? counts.osDoorRelease : 0) +
-    (operations.canInternal ? counts.osInternal : 0)
+    (operations.canInternal ? counts.osInternal : 0) +
+    // Corretivas vêm sempre do Hubsoft (todo técnico tem o campo).
+    (counts.osCorrective ?? 0)
   );
 }
 

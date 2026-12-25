@@ -118,6 +118,7 @@ export function CityColumn({
       pickup: sum((t) => t.canPickup, (t) => t.osPickup),
       door: sum((t) => t.canDoorRelease, (t) => t.osDoorRelease),
       internal: sum((t) => t.canInternal, (t) => t.osInternal),
+      corrective: sum(() => true, (t) => t.osCorrective ?? 0),
     } satisfies Record<OSVisualKey, number>;
   }, [filteredCells]);
 

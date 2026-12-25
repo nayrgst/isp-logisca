@@ -97,14 +97,19 @@ export interface HubsoftOrderView {
 }
 
 /* ---------- Tipo de OS → FIELD / DELIVERY ----------
-   DELIVERY: instalação residencial e mudança de endereço.
+   DELIVERY: toda instalação e mudança de endereço (menos as de INFRA).
    OPTIONAL: retirada/entrega de equipamento, retirada compulsória/antecipada,
    retirada B2B, tudo de rede neutra, remoção de lacre e liberação de porta
    (CTO) — o quadro deixa mostrar ou esconder.
    FIELD: todo o resto (suporte, conexão, infra…). */
 export type OrderCategory = 'FIELD' | 'DELIVERY' | 'OPTIONAL';
 
-const DELIVERY_TYPES = ['INSTALACAO RESIDENCIAL', 'MUDANCA DE ENDERECO'];
+/* Toda instalação (residencial, B2B, PME…) e toda mudança de endereço. As de
+   INFRA (ex.: "INFRA - INSTALAÇÃO B2B") e as corretivas ("CORRETIVA
+   INSTALAÇÃO") continuam FIELD. */
+const DELIVERY_TYPES = ['INSTALACAO', 'MUDANCA DE ENDERECO'];
+const isDeliveryKey = (key: string) =>
+  !/\bINFRA\b/.test(key) && !key.includes('CORRETIVA') && DELIVERY_TYPES.some((item) => key.includes(item));
 const OPTIONAL_TYPES = [
   'RETIRADA DE EQUIPAMENTO',
   'ENTREGA DE EQUIPAMENTO',
@@ -128,7 +133,7 @@ export function classifyOrderType(type: string | null | undefined): OrderCategor
   if (!type) return 'FIELD';
   const key = typeKey(type);
   if (OPTIONAL_TYPES.some((item) => key.includes(item))) return 'OPTIONAL';
-  if (DELIVERY_TYPES.some((item) => key.includes(item))) return 'DELIVERY';
+  if (isDeliveryKey(key)) return 'DELIVERY';
   return 'FIELD';
 }
 
@@ -138,20 +143,22 @@ export function visibleOrders<T extends Pick<HubsoftOrderView, 'category'>>(orde
 }
 
 /* Em qual campo do card a OS conta:
-   - DELIVERY: instalação residencial e mudança de endereço;
+   - DELIVERY: toda instalação e mudança de endereço (menos as de INFRA);
    - PICKUP (Retirada): retirada de equipamento, compulsória, antecipada, B2B
      e entrega de equipamento;
    - DOOR (Lib. porta): liberação de porta (CTO), tudo de rede neutra e
      remoção de lacre;
+   - CORRECTIVE (Corretiva): todas as corretivas (08.xx);
    - FIELD: o resto. */
-export type LoadKind = 'FIELD' | 'DELIVERY' | 'PICKUP' | 'DOOR';
+export type LoadKind = 'FIELD' | 'DELIVERY' | 'PICKUP' | 'DOOR' | 'CORRECTIVE';
 
 export function classifyLoad(type: string | null | undefined): LoadKind {
   if (!type) return 'FIELD';
   const key = typeKey(type);
   if (key.includes('REDE NEUTRA') || key.includes('LACRE') || key.includes('LIBERACAO DE PORTA')) return 'DOOR';
   if (key.includes('RETIRADA') || key.includes('ENTREGA DE EQUIPAMENTO')) return 'PICKUP';
-  if (DELIVERY_TYPES.some((item) => key.includes(item))) return 'DELIVERY';
+  if (key.includes('CORRETIVA')) return 'CORRECTIVE';
+  if (isDeliveryKey(key)) return 'DELIVERY';
   return 'FIELD';
 }
 
@@ -163,7 +170,7 @@ export function countDayLoad(
   orders: Array<Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'countsInLoad'>>,
   showOptional: boolean
 ) {
-  const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
+  const load = { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 };
   for (const order of orders) {
     if (order.countsInLoad === false) continue;
     if (order.countsInLoad === undefined && order.stage === 'REAGENDADA') continue;
@@ -171,6 +178,7 @@ export function countDayLoad(
     if (kind === 'PICKUP') load.pickup++;
     else if (kind === 'DOOR') load.door++;
     else if (kind === 'DELIVERY') load.delivery++;
+    else if (kind === 'CORRECTIVE') load.corrective++;
     else if (order.category !== 'OPTIONAL' || showOptional) load.field++;
   }
   return load;

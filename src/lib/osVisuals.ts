@@ -2,7 +2,7 @@
    três lugares (OSField, StatDot do CityColumn e a barra de progresso do card),
    o que deixava as cores livres para divergirem entre si. */
 
-export type OSVisualKey = 'field' | 'delivery' | 'pickup' | 'door' | 'internal';
+export type OSVisualKey = 'field' | 'delivery' | 'corrective' | 'pickup' | 'door' | 'internal';
 
 export interface OSVisual {
   key: OSVisualKey;
@@ -39,6 +39,15 @@ export const OS_VISUALS: Record<OSVisualKey, OSVisual> = {
     surface: 'bg-os-delivery/8',
     border: 'border-os-delivery/25',
   },
+  corrective: {
+    key: 'corrective',
+    short: 'Corr',
+    label: 'Corretiva',
+    text: 'text-os-corrective',
+    solid: 'bg-os-corrective',
+    surface: 'bg-os-corrective/8',
+    border: 'border-os-corrective/25',
+  },
   pickup: {
     key: 'pickup',
     short: 'Ret',
@@ -68,4 +77,4 @@ export const OS_VISUALS: Record<OSVisualKey, OSVisual> = {
   },
 };
 
-export const OS_VISUAL_ORDER: OSVisualKey[] = ['field', 'delivery', 'pickup', 'door', 'internal'];
+export const OS_VISUAL_ORDER: OSVisualKey[] = ['field', 'delivery', 'corrective', 'pickup', 'door', 'internal'];

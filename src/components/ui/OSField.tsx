@@ -138,3 +138,23 @@ export function OperationCheckbox({
     </label>
   );
 }
+
+/** Campo CORRETIVA: em todo técnico, sempre contado pelas OS do Hubsoft. */
+export function CorrectiveField({ value }: { value: number }) {
+  const noop = () => {};
+  return (
+    <OSField
+      label={OS_VISUALS.corrective.label}
+      value={value}
+      readOnly
+      isEditing={false}
+      onChange={noop}
+      onDoubleClick={noop}
+      onBlur={noop}
+      onKeyDown={noop}
+      onStep={noop}
+      color="corrective"
+      autoCount
+    />
+  );
+}

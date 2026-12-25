@@ -21,7 +21,7 @@ import { OS_VISUALS, type OSVisualKey } from '@/lib/osVisuals';
 import { Badge } from '@/components/ui/Badge';
 import { ChipButton } from '@/components/ui/ChipButton';
 import { GreenAreaPicker } from '@/components/ui/GreenAreaPicker';
-import { OperationCheckbox, OSField } from '@/components/ui/OSField';
+import { CorrectiveField, OperationCheckbox, OSField } from '@/components/ui/OSField';
 import { MoveMenu } from '@/components/ui/MoveMenu';
 import { SelectionCheck, SelectionOverlay } from '@/components/ui/SelectionMark';
 import { useBoardActions } from '@/components/BoardActions';
@@ -124,6 +124,7 @@ export function TechnicianGroupCard({
       osPickup: resolvedOsPickup,
       osDoorRelease: resolvedOsDoorRelease,
       osInternal: resolvedOsInternal,
+      osCorrective: representative?.osCorrective ?? 0,
     },
     operations
   );
@@ -539,7 +540,7 @@ export function TechnicianGroupCard({
         ))}
       </div>
 
-      <div className={`grid gap-2 ${osBlocks.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className="grid grid-cols-2 gap-2">
         {osBlocks.map((block) => (
           <OSField
             key={block.key}
@@ -557,6 +558,7 @@ export function TechnicianGroupCard({
             color={block.visual}
           />
         ))}
+        <CorrectiveField value={representative?.osCorrective ?? 0} />
       </div>
 
       {cellHubsoft.linked && (

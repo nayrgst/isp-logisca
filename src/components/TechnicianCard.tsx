@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/Badge';
 import { ChipButton } from '@/components/ui/ChipButton';
 import { GreenAreaPicker } from '@/components/ui/GreenAreaPicker';
 import { useToast } from '@/components/ui/Toast';
-import { OperationCheckbox, OSField } from '@/components/ui/OSField';
+import { CorrectiveField, OperationCheckbox, OSField } from '@/components/ui/OSField';
 import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
 import { getCellLedger } from '@/lib/board';
 import { isBottleneck } from '@/lib/hubsoft/stages';
@@ -133,7 +133,8 @@ export function TechnicianCard({
     (technician.canDelivery ? resolvedOsDelivery : 0) +
     (technician.canPickup ? resolvedOsPickup : 0) +
     (technician.canDoorRelease ? resolvedOsDoorRelease : 0) +
-    (technician.canInternal ? resolvedOsInternal : 0);
+    (technician.canInternal ? resolvedOsInternal : 0) +
+    (technician.osCorrective ?? 0);
   const percentage = technician.osLimit > 0 ? Math.min(100, (totalOS / technician.osLimit) * 100) : 0;
   const isOverLimit = totalOS > technician.osLimit;
   const hasVisibleCode = hasVisibleTechnicianCode(technician.code);
@@ -595,7 +596,7 @@ export function TechnicianCard({
         </div>
       </div>
 
-      <div className={`grid gap-2 ${osBlocks.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className="grid grid-cols-2 gap-2">
         {osBlocks.map((block) => (
           <OSField
             key={block.key}
@@ -613,6 +614,7 @@ export function TechnicianCard({
             color={block.color}
           />
         ))}
+        <CorrectiveField value={technician.osCorrective ?? 0} />
       </div>
 
       {technician.hubsoft && !embedded && (

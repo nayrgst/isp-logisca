@@ -20,6 +20,8 @@ export interface TechnicianWithCity {
   osPickup: number;
   osDoorRelease: number;
   osInternal: number;
+  /** Corretivas do dia (automático, pelas OS do Hubsoft; não fica no banco). */
+  osCorrective?: number;
   osLimit: number;
   onLeave: boolean;
   absenceReason: string | null;
