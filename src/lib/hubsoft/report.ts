@@ -1,42 +1,20 @@
-import { countsForTechnician, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
+import type { LedgerEntryView, TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
-/* Relatório do dia (cidade ou regional) pelo registro da carga: só Field e
-   Delivery, sem as corretivas (08.xx) e sem as de infra (06.xx). Cada OS conta uma vez; se passou de um
-   técnico para outro dentro do relatório, vale o que aconteceu com quem
-   ficou com ela. */
+/* Relatório de atendimentos do dia (modelo do setor de OS), pelo registro da
+   carga: só Field e Delivery, sem corretivas e sem infra.
 
-export interface ReportCounts {
-  total: number;
-  /** Estavam na carga às 7h. */
-  atStart: number;
-  done: number;
-  rescheduled: number;
-  /** Técnico colocou em aguardando agendamento (entra em "reagendadas"). */
-  positioned: number;
-  /** Finalizadas por outro usuário (regional/escritório). */
-  closedByRegional: number;
-  notDone: number;
-  transferred: number;
-  pending: number;
-}
-
-export interface ReportData extends ReportCounts {
-  /** Técnicos atuando no dia (sem o usuário da regional). */
-  acting: number;
-  byType: Array<{ type: string; counts: ReportCounts }>;
-}
-
-const emptyCounts = (): ReportCounts => ({
-  total: 0,
-  atStart: 0,
-  done: 0,
-  rescheduled: 0,
-  positioned: 0,
-  closedByRegional: 0,
-  notDone: 0,
-  transferred: 0,
-  pending: 0,
-});
+   - Total agendadas: cada OS que esteve na carga de um técnico no dia
+     (validada ou ainda com ele), uma vez só. Se passou de um técnico para
+     outro dentro do relatório, vale quem ficou com ela; se foi para fora
+     (outra regional/cidade), sai do relatório.
+   - Executadas: finalizadas com o serviço feito (pelo técnico ou pela
+     regional).
+   - Não executadas, por motivo: cliente não localizado; reagendamento
+     (reagendada, aguardando agendamento ou cliente cancelou a visita);
+     inviabilidade técnica/CTO; erro operacional (ficou com técnico ausente
+     ou sem confirmação); outros encerramentos sem serviço; e o que ainda está
+     em aberto com técnico atuando.
+   - Backlog: o que não foi concluído (em aberto + reagendadas/aguardando). */
 
 const normalize = (text: string) =>
   text
@@ -55,110 +33,204 @@ export function reportTypeLabel(type: string | null) {
   return type.replace(/^\s*[\d.]+\s*-?\s*/, '').trim().toUpperCase() || type.toUpperCase();
 }
 
-function addOutcome(counts: ReportCounts, entry: LedgerEntryView) {
-  counts.total++;
-  if (entry.atStart) counts.atStart++;
-  if (entry.outcome === 'REALIZADA') counts.done++;
-  else if (entry.outcome === 'REAGENDADA') counts.rescheduled++;
-  else if (entry.outcome === 'POSICIONADA') counts.positioned++;
-  else if (entry.outcome === 'FINALIZADA_OUTRO') counts.closedByRegional++;
-  else if (entry.outcome === 'NAO_REALIZADA') counts.notDone++;
-  else if (entry.outcome === 'TRANSFERIDA') counts.transferred++;
-  else counts.pending++;
-}
-
 /** O usuário "AREA TÉCNICA REGIONAL ..." do Hubsoft é a própria regional. */
 export function isRegionalDesk(name: string | null | undefined) {
   return normalize(name ?? '').includes('AREA TECNICA');
 }
 
+export type ReportResult =
+  | 'EXECUTADA'
+  | 'NAO_LOCALIZADO'
+  | 'REAGENDAMENTO'
+  | 'INVIABILIDADE'
+  | 'ERRO_OPERACIONAL'
+  | 'OUTROS'
+  | 'EM_ABERTO';
+
+const NOT_DONE_RESULTS: ReportResult[] = [
+  'NAO_LOCALIZADO',
+  'REAGENDAMENTO',
+  'INVIABILIDADE',
+  'ERRO_OPERACIONAL',
+  'OUTROS',
+  'EM_ABERTO',
+];
+
+const OTHER_NOT_DONE = [
+  'ABERTA INDEVIDAMENTE',
+  'DESISTENCIA',
+  'VENDA INDEVIDA',
+  'CONTRATO NAO ASSINADO',
+  'SOLICITACAO CANCELADA',
+  'NAO REALIZADA',
+  'NAO EXECUTADA',
+  'CANCELAMENTO',
+  'DADOS INCORRETOS',
+];
+
+/** Encerramento sem serviço: em qual motivo do relatório entra (null = executada). */
+function closureResult(reason: string | null): ReportResult | null {
+  const key = normalize(reason ?? '');
+  if (key.includes('NAO LOCALIZADO')) return 'NAO_LOCALIZADO';
+  if (key.includes('CLIENTE CANCELOU')) return 'REAGENDAMENTO';
+  if (key.includes('INVIABILIDADE') || key.includes('PON CHEIA')) return 'INVIABILIDADE';
+  if (OTHER_NOT_DONE.some((fragment) => key.includes(fragment))) return 'OUTROS';
+  return null;
+}
+
+function resultOf(entry: LedgerEntryView, technicianActing: boolean): ReportResult {
+  if (entry.outcome === 'REAGENDADA' || entry.outcome === 'POSICIONADA') return 'REAGENDAMENTO';
+  if (entry.outcome === 'PENDENTE') return technicianActing ? 'EM_ABERTO' : 'ERRO_OPERACIONAL';
+  // Finalizada (por ele, pela regional ou por outro): vale o motivo do encerramento.
+  return closureResult(entry.closureReason) ?? 'EXECUTADA';
+}
+
 export interface ReportTechnician {
   name: string;
+  regional: string;
   hubsoft?: { ledger?: TechnicianDayLedger } | null;
 }
 
-export function buildReportData(technicians: ReportTechnician[]): ReportData {
-  const byOrder = new Map<number, LedgerEntryView>();
-  const acting = new Set<string>();
+interface ReportOrder {
+  entry: LedgerEntryView;
+  result: ReportResult;
+  technician: string;
+  regional: string;
+  /** Saiu para outro técnico (pode ser de fora do relatório). */
+  transferred: boolean;
+}
+
+export interface DayReport {
+  total: number;
+  executed: number;
+  notExecuted: number;
+  byResult: Record<ReportResult, number>;
+  /** Técnicos com OS não executada (sem a regional), com quantas. */
+  technicians: Array<{ name: string; count: number }>;
+  backlogByRegional: Array<{ regional: string; count: number }>;
+  byType: Array<{ type: string; total: number; executed: number; notExecuted: number }>;
+}
+
+export function buildDayReport(technicians: ReportTechnician[], regionals: string[]): DayReport {
+  const byOrder = new Map<number, ReportOrder>();
   for (const technician of technicians) {
     const ledger = technician.hubsoft?.ledger;
     if (!ledger) continue;
-    const desk = isRegionalDesk(technician.name);
-    if (ledger.status === 'ATUANDO' && !desk) acting.add(technician.name);
-    for (const original of ledger.entries) {
-      if (!isReportEntry(original) || !countsForTechnician(original, ledger.status)) continue;
-      // Finalizada na carga da regional: foi a regional que encerrou.
-      const entry: LedgerEntryView =
-        desk && (original.outcome === 'REALIZADA' || original.outcome === 'NAO_REALIZADA')
-          ? { ...original, outcome: 'FINALIZADA_OUTRO' }
-          : original;
+    const acting = ledger.status === 'ATUANDO' || ledger.status === 'PLANEJAMENTO';
+    for (const entry of ledger.entries) {
+      if (!isReportEntry(entry) || entry.enteredWaiting) continue;
+      // Saiu antes de validar: nunca foi dele.
+      if (!entry.validated && entry.outcome !== 'PENDENTE') continue;
+      const order: ReportOrder = {
+        entry,
+        result: resultOf(entry, acting),
+        technician: technician.name,
+        regional: technician.regional,
+        transferred: entry.outcome === 'TRANSFERIDA',
+      };
       const current = byOrder.get(entry.orderId);
-      if (!current || (current.outcome === 'TRANSFERIDA' && entry.outcome !== 'TRANSFERIDA')) {
-        byOrder.set(entry.orderId, entry);
-      }
+      if (!current || (current.transferred && !order.transferred)) byOrder.set(entry.orderId, order);
     }
   }
 
-  const total = emptyCounts();
-  const types = new Map<string, ReportCounts>();
-  for (const entry of byOrder.values()) {
-    addOutcome(total, entry);
-    const label = reportTypeLabel(entry.type);
-    const counts = types.get(label) ?? emptyCounts();
-    addOutcome(counts, entry);
-    types.set(label, counts);
+  const byResult = Object.fromEntries(
+    (['EXECUTADA', ...NOT_DONE_RESULTS] as ReportResult[]).map((key) => [key, 0])
+  ) as Record<ReportResult, number>;
+  const technicianCounts = new Map<string, number>();
+  const backlog = new Map<string, number>(regionals.map((regional) => [regional, 0]));
+  const types = new Map<string, { type: string; total: number; executed: number; notExecuted: number }>();
+
+  for (const order of byOrder.values()) {
+    // Foi para outro técnico que não está no relatório: sai daqui.
+    if (order.transferred) continue;
+    byResult[order.result]++;
+    const executed = order.result === 'EXECUTADA';
+    if (!executed && !isRegionalDesk(order.technician)) {
+      technicianCounts.set(order.technician, (technicianCounts.get(order.technician) ?? 0) + 1);
+    }
+    const unfinished =
+      order.result === 'EM_ABERTO' ||
+      order.result === 'ERRO_OPERACIONAL' ||
+      order.entry.outcome === 'REAGENDADA' ||
+      order.entry.outcome === 'POSICIONADA';
+    if (unfinished) backlog.set(order.regional, (backlog.get(order.regional) ?? 0) + 1);
+    const label = reportTypeLabel(order.entry.type);
+    const type = types.get(label) ?? { type: label, total: 0, executed: 0, notExecuted: 0 };
+    type.total++;
+    if (executed) type.executed++;
+    else type.notExecuted++;
+    types.set(label, type);
   }
+
+  const executed = byResult.EXECUTADA;
+  const notExecuted = NOT_DONE_RESULTS.reduce((sum, key) => sum + byResult[key], 0);
   return {
-    ...total,
-    acting: acting.size,
-    byType: Array.from(types, ([type, counts]) => ({ type, counts })).sort(
-      (a, b) => b.counts.total - a.counts.total || a.type.localeCompare(b.type, 'pt-BR')
+    total: executed + notExecuted,
+    executed,
+    notExecuted,
+    byResult,
+    technicians: Array.from(technicianCounts, ([name, count]) => ({ name, count })).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'pt-BR')
     ),
+    backlogByRegional: Array.from(backlog, ([regional, count]) => ({ regional, count })),
+    byType: Array.from(types.values()).sort((a, b) => b.total - a.total || a.type.localeCompare(b.type, 'pt-BR')),
   };
 }
 
-function plural(value: number, one: string, many: string) {
-  return `${value} ${value === 1 ? one : many}`;
-}
+const plural = (value: number, word: string) => `${value} ${word}${value === 1 ? '' : 's'}`;
 
-/** "6 feitas, 2 reagendadas, 1 pendente" (só o que tem). */
-function typeSummary(counts: ReportCounts) {
-  return [
-    counts.done > 0 && plural(counts.done, 'feita', 'feitas'),
-    counts.rescheduled + counts.positioned > 0 &&
-      plural(counts.rescheduled + counts.positioned, 'reagendada', 'reagendadas'),
-    counts.closedByRegional > 0 && plural(counts.closedByRegional, 'encerrada pela regional', 'encerradas pela regional'),
-    counts.notDone > 0 && plural(counts.notDone, 'não realizada', 'não realizadas'),
-    counts.transferred > 0 && plural(counts.transferred, 'transferida', 'transferidas'),
-    counts.pending > 0 && plural(counts.pending, 'pendente', 'pendentes'),
-  ]
-    .filter(Boolean)
-    .join(', ');
-}
-
-/* Relatório do dia da regional inteira ou de uma cidade: OS de Field e
-   Delivery que passaram pelos técnicos atuando e o que aconteceu com elas. */
-export function buildReportText(options: { regional: string; city?: string | null; date: string; data: ReportData }) {
-  const { regional, city, date, data } = options;
-  const rescheduled = data.rescheduled + data.positioned;
-  const lines = [`📊 *RELATÓRIO ${regional} – ${date}*`];
-  if (city) lines.push(`📍 ${city}`);
+export function buildDayReportText(options: {
+  date: string;
+  /** Regionais do relatório (ex.: ["DF02", "DF03"]). */
+  regionals: string[];
+  /** Relatório de uma cidade: o nome dela. */
+  city?: string | null;
+  report: DayReport;
+}) {
+  const { date, regionals, city, report } = options;
+  const r = report.byResult;
+  const lines = [`*RELATÓRIO – ATENDIMENTOS ${date}*`];
+  lines.push(city ? `📍 ${city} (${regionals.join(' · ')})` : `Regionais: ${regionals.join(' · ')}`);
   lines.push(
     '',
-    `👷 Técnicos atuando: ${data.acting}`,
-    `📋 OS no dia: ${data.total}`,
-    `🕖 Começaram o dia com: ${data.atStart}`,
+    '*1. Ordens de Serviço (O.S.)*',
     '',
-    `✅ Feitas: ${data.done}`,
-    `📅 Reagendadas: ${rescheduled}` + (data.positioned > 0 ? ` (${data.positioned} aguardando agendamento)` : ''),
-    `🔒 Encerradas pela regional: ${data.closedByRegional}`
+    `• Total agendadas: ${report.total}`,
+    `• Executadas: ${report.executed}`,
+    `• Não executadas: ${report.notExecuted}`,
+    '',
+    '*2. Motivos das não execuções:*',
+    '',
+    `• Cliente não localizado: ${r.NAO_LOCALIZADO}`,
+    `• Reagendamento por recusa ou ausência: ${r.REAGENDAMENTO}`,
+    `• Inviabilidades técnicas / CTO: ${r.INVIABILIDADE}`,
+    `• Erro operacional (técnico não compareceu): ${r.ERRO_OPERACIONAL}`
   );
-  if (data.notDone > 0) lines.push(`❌ Não realizadas: ${data.notDone}`);
-  if (data.transferred > 0) lines.push(`⇄ Transferidas para fora${city ? ' da cidade' : ' da regional'}: ${data.transferred}`);
-  lines.push(`⏳ Pendentes: ${data.pending}`);
-  lines.push('', '*Por tipo:*');
-  if (data.byType.length === 0) lines.push('Nenhuma OS.');
-  for (const { type, counts } of data.byType) lines.push(`• ${type}: ${counts.total} – ${typeSummary(counts)}`);
+  if (r.OUTROS > 0) lines.push(`• Outros (aberta indevidamente, desistência, cancelamento): ${r.OUTROS}`);
+  if (r.EM_ABERTO > 0) lines.push(`• Ainda em aberto com o técnico: ${r.EM_ABERTO}`);
+  lines.push(
+    `• Técnicos envolvidos: ${
+      report.technicians.length > 0
+        ? report.technicians.map(({ name, count }) => `${name} (${count})`).join(', ')
+        : 'nenhum'
+    }`
+  );
+  lines.push('', `*3. Backlog ${city ? 'da cidade' : 'por regional'} (tudo o que não foi concluído):*`, '');
+  if (city) {
+    lines.push(`• ${city}: ${report.backlogByRegional.reduce((sum, item) => sum + item.count, 0)} OS`);
+  } else {
+    for (const { regional, count } of report.backlogByRegional) lines.push(`• ${regional}: ${count} OS`);
+  }
+  if (report.byType.length > 0) {
+    lines.push('', '*4. Por tipo:*', '');
+    for (const type of report.byType) {
+      lines.push(
+        `• ${type.type}: ${type.total} – ${plural(type.executed, 'executada')}, ${type.notExecuted} não executada${
+          type.notExecuted === 1 ? '' : 's'
+        }`
+      );
+    }
+  }
   return lines.join('\n');
 }
 

@@ -48,7 +48,7 @@ import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
 import { getAbsenceLabel, isAbsenceReason } from '@/lib/absence';
 import { formatDateKeyBR, startsWithEveryoneAbsent } from '@/lib/schedule';
 import { useStoredState } from '@/lib/useStoredState';
-import { buildReportData, buildReportText, todayDateKeyBR } from '@/lib/hubsoft/report';
+import { buildDayReport, buildDayReportText, todayDateKeyBR } from '@/lib/hubsoft/report';
 import { ReportMenu } from '@/components/hubsoft/ReportMenu';
 import {
   DEFAULT_REGIONAL_VIEW,
@@ -716,12 +716,28 @@ export function KanbanBoard({
         .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians))
         // Infra fica fora: nem as OS de infra nem o que estiver com técnico da INFRA.
         .filter((technician) => !technician.hasInfra);
-    const report = (regional: string, cityName: string | null) =>
-      buildReportText({ regional, city: cityName, date, data: buildReportData(techniciansOf(regional, cityName)) });
-
+    // Geral: as regionais selecionadas juntas (cada uma com seu backlog).
     const parts = [
-      ...selection.regionals.map((regional) => report(regional, null)),
-      ...selection.cities.map(({ regional, city }) => report(regional, city)),
+      ...(selection.regionals.length > 0
+        ? [
+            buildDayReportText({
+              date,
+              regionals: selection.regionals,
+              report: buildDayReport(
+                selection.regionals.flatMap((regional) => techniciansOf(regional, null)),
+                selection.regionals
+              ),
+            }),
+          ]
+        : []),
+      ...selection.cities.map(({ regional, city }) =>
+        buildDayReportText({
+          date,
+          regionals: [regional],
+          city,
+          report: buildDayReport(techniciansOf(regional, city), [regional]),
+        })
+      ),
     ];
     if (parts.length === 0) return;
     try {
@@ -729,7 +745,7 @@ export function KanbanBoard({
       showToast(
         selection.cities.length > 0
           ? `Relatório de ${selection.cities.length === 1 ? selection.cities[0].city : `${selection.cities.length} cidades`} copiado!`
-          : 'Relatório da regional copiado!',
+          : 'Relatório geral copiado!',
         'success'
       );
     } catch {
