@@ -48,7 +48,8 @@ import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
 import { getAbsenceLabel, isAbsenceReason } from '@/lib/absence';
 import { formatDateKeyBR, startsWithEveryoneAbsent } from '@/lib/schedule';
 import { useStoredState } from '@/lib/useStoredState';
-import { buildRegionalReportText, buildReportData, todayDateKeyBR } from '@/lib/hubsoft/report';
+import { buildReportData, buildReportText, todayDateKeyBR } from '@/lib/hubsoft/report';
+import { ReportMenu } from '@/components/hubsoft/ReportMenu';
 import {
   DEFAULT_REGIONAL_VIEW,
   parseRegionalSelection,
@@ -687,30 +688,36 @@ export function KanbanBoard({
     }
   }
 
-  // Relatório geral do dia: uma parte por regional visível (cidades, total e
-  // tipos; só Field e Delivery, sem corretivas).
-  async function handleCopyReport() {
-    const dateKey = dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR();
-    const byRegional = new Map<string, typeof visibleCityEntries>();
-    for (const entry of visibleCityEntries) {
-      byRegional.set(entry.city.regional, [...(byRegional.get(entry.city.regional) ?? []), entry]);
+  // Relatório do dia (só Field e Delivery, sem corretivas e sem infra): a
+  // regional completa ou uma cidade dela.
+  const reportRegionals = useMemo(() => {
+    const byRegional = new Map<string, string[]>();
+    for (const { city } of visibleCityEntries) {
+      const cities = byRegional.get(city.regional) ?? [];
+      if (!city.isVirtual) cities.push(city.name.split(' · ')[0]);
+      byRegional.set(city.regional, cities);
     }
-    const ledgersOf = (cells: TechnicianCell[]) => cells.flatMap((cell) => cell.technicians);
-    const parts = Array.from(byRegional, ([regional, entries]) =>
-      buildRegionalReportText({
-        regional,
-        date: formatDateKeyBR(dateKey),
-        cities: entries
-          .filter(({ city }) => !city.isVirtual)
-          .map(({ city, cells }) => ({ name: city.name.split(' · ')[0], data: buildReportData(ledgersOf(cells)) })),
-        total: buildReportData(
-          entries.flatMap(({ cells, idleCells }) => ledgersOf([...cells, ...idleCells.map(({ cell }) => cell)]))
-        ),
-      })
-    );
+    return Array.from(byRegional, ([regional, cities]) => ({ regional, cities }));
+  }, [visibleCityEntries]);
+
+  async function handleCopyReport(regional: string, cityName: string | null) {
+    const dateKey = dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR();
+    const technicians = visibleCityEntries
+      .filter(({ city }) => city.regional === regional)
+      .flatMap(({ city, cells, idleCells }) => [
+        ...(cityName === null || (!city.isVirtual && city.name.split(' · ')[0] === cityName) ? cells : []),
+        ...idleCells.filter((idle) => cityName === null || idle.cityName === cityName).map(({ cell }) => cell),
+      ])
+      .flatMap((cell) => cell.technicians);
+    const text = buildReportText({
+      regional,
+      city: cityName,
+      date: formatDateKeyBR(dateKey),
+      data: buildReportData(technicians),
+    });
     try {
-      await navigator.clipboard.writeText(parts.join('\n____________________________________________\n\n'));
-      showToast('Relatório copiado!', 'success');
+      await navigator.clipboard.writeText(text);
+      showToast(cityName ? `Relatório de ${cityName} copiado!` : `Relatório da ${regional} copiado!`, 'success');
     } catch {
       showToast('Não foi possível copiar.', 'error');
     }
@@ -1346,23 +1353,7 @@ export function KanbanBoard({
             </svg>
             Copiar carga
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCopyReport}
-            className="gap-1.5"
-            title="Relatório do dia da regional: cidades, total e tipos (Field e Delivery, sem corretivas e sem infra). O de uma cidade fica no ícone do topo da coluna."
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-              />
-            </svg>
-            Copiar relatório
-          </Button>
+          <ReportMenu regionals={reportRegionals} onPick={handleCopyReport} />
           {isAdmin && (
             <Button
               variant="outline"

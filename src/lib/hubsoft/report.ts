@@ -7,6 +7,8 @@ import { countsForTechnician, type LedgerEntryView, type TechnicianDayLedger } f
 
 export interface ReportCounts {
   total: number;
+  /** Estavam na carga às 7h. */
+  atStart: number;
   done: number;
   rescheduled: number;
   /** Técnico colocou em aguardando agendamento (entra em "reagendadas"). */
@@ -19,11 +21,14 @@ export interface ReportCounts {
 }
 
 export interface ReportData extends ReportCounts {
+  /** Técnicos atuando no dia (sem o usuário da regional). */
+  acting: number;
   byType: Array<{ type: string; counts: ReportCounts }>;
 }
 
 const emptyCounts = (): ReportCounts => ({
   total: 0,
+  atStart: 0,
   done: 0,
   rescheduled: 0,
   positioned: 0,
@@ -52,6 +57,7 @@ export function reportTypeLabel(type: string | null) {
 
 function addOutcome(counts: ReportCounts, entry: LedgerEntryView) {
   counts.total++;
+  if (entry.atStart) counts.atStart++;
   if (entry.outcome === 'REALIZADA') counts.done++;
   else if (entry.outcome === 'REAGENDADA') counts.rescheduled++;
   else if (entry.outcome === 'POSICIONADA') counts.positioned++;
@@ -73,10 +79,12 @@ export interface ReportTechnician {
 
 export function buildReportData(technicians: ReportTechnician[]): ReportData {
   const byOrder = new Map<number, LedgerEntryView>();
+  const acting = new Set<string>();
   for (const technician of technicians) {
     const ledger = technician.hubsoft?.ledger;
     if (!ledger) continue;
     const desk = isRegionalDesk(technician.name);
+    if (ledger.status === 'ATUANDO' && !desk) acting.add(technician.name);
     for (const original of ledger.entries) {
       if (!isReportEntry(original) || !countsForTechnician(original, ledger.status)) continue;
       // Finalizada na carga da regional: foi a regional que encerrou.
@@ -102,92 +110,56 @@ export function buildReportData(technicians: ReportTechnician[]): ReportData {
   }
   return {
     ...total,
+    acting: acting.size,
     byType: Array.from(types, ([type, counts]) => ({ type, counts })).sort(
       (a, b) => b.counts.total - a.counts.total || a.type.localeCompare(b.type, 'pt-BR')
     ),
   };
 }
 
-/** "✅15 📅4 🔒2 ⏳3" (só o que tem). */
-function compact(counts: ReportCounts) {
+function plural(value: number, one: string, many: string) {
+  return `${value} ${value === 1 ? one : many}`;
+}
+
+/** "6 feitas, 2 reagendadas, 1 pendente" (só o que tem). */
+function typeSummary(counts: ReportCounts) {
   return [
-    ['✅', counts.done],
-    ['📅', counts.rescheduled + counts.positioned],
-    ['🔒', counts.closedByRegional],
-    ['❌', counts.notDone],
-    ['⇄', counts.transferred],
-    ['⏳', counts.pending],
+    counts.done > 0 && plural(counts.done, 'feita', 'feitas'),
+    counts.rescheduled + counts.positioned > 0 &&
+      plural(counts.rescheduled + counts.positioned, 'reagendada', 'reagendadas'),
+    counts.closedByRegional > 0 && plural(counts.closedByRegional, 'encerrada pela regional', 'encerradas pela regional'),
+    counts.notDone > 0 && plural(counts.notDone, 'não realizada', 'não realizadas'),
+    counts.transferred > 0 && plural(counts.transferred, 'transferida', 'transferidas'),
+    counts.pending > 0 && plural(counts.pending, 'pendente', 'pendentes'),
   ]
-    .filter(([, value]) => Number(value) > 0)
-    .map(([icon, value]) => `${icon}${value}`)
-    .join(' ');
+    .filter(Boolean)
+    .join(', ');
 }
 
-function detailLines(data: ReportCounts) {
-  const lines = [`Carga do dia: ${data.total} OS`, `✅ Realizadas: ${data.done}`];
-  const rescheduled = data.rescheduled + data.positioned;
-  lines.push(
-    `📅 Reagendadas: ${rescheduled}` +
-      (data.positioned > 0 ? ` (${data.positioned} aguardando agendamento)` : '')
-  );
-  lines.push(`🔒 Encerradas pela regional: ${data.closedByRegional}`);
-  if (data.notDone > 0) lines.push(`❌ Não realizadas: ${data.notDone}`);
-  if (data.transferred > 0) lines.push(`⇄ Transferidas para outra cidade: ${data.transferred}`);
-  lines.push(`⏳ Pendentes: ${data.pending}`);
-  return lines;
-}
-
-function typeLines(data: ReportData) {
-  if (data.byType.length === 0) return ['Nenhuma OS.'];
-  return data.byType.map(({ type, counts }) => `• ${type}: ${counts.total} (${compact(counts)})`);
-}
-
-const SCOPE_NOTE = '(somente Field e Delivery, sem corretivas e sem infra)';
-const LEGEND = 'Legenda: ✅ realizadas · 📅 reagendadas · 🔒 encerradas pela regional · ❌ não realizadas · ⇄ transferidas · ⏳ pendentes';
-
-/** Relatório de uma cidade (coluna). */
-export function buildCityReportText(options: { regional: string; city: string; date: string; data: ReportData }) {
+/* Relatório do dia da regional inteira ou de uma cidade: OS de Field e
+   Delivery que passaram pelos técnicos atuando e o que aconteceu com elas. */
+export function buildReportText(options: { regional: string; city?: string | null; date: string; data: ReportData }) {
   const { regional, city, date, data } = options;
-  return [
-    `📊 *RELATÓRIO ${regional} – ${date}*`,
-    `📍 ${city}`,
-    SCOPE_NOTE,
+  const rescheduled = data.rescheduled + data.positioned;
+  const lines = [`📊 *RELATÓRIO ${regional} – ${date}*`];
+  if (city) lines.push(`📍 ${city}`);
+  lines.push(
     '',
-    ...detailLines(data),
+    `👷 Técnicos atuando: ${data.acting}`,
+    `📋 OS no dia: ${data.total}`,
+    `🕖 Começaram o dia com: ${data.atStart}`,
     '',
-    '*Por tipo:*',
-    ...typeLines(data),
-    '',
-    LEGEND,
-  ].join('\n');
-}
-
-/** Relatório geral da regional: uma linha por cidade, o total e os tipos. */
-export function buildRegionalReportText(options: {
-  regional: string;
-  date: string;
-  cities: Array<{ name: string; data: ReportData }>;
-  total: ReportData;
-}) {
-  const { regional, date, cities, total } = options;
-  const cityLines = cities
-    .filter(({ data }) => data.total > 0)
-    .sort((a, b) => b.data.total - a.data.total || a.name.localeCompare(b.name, 'pt-BR'))
-    .map(({ name, data }) => `📍 ${name}: ${data.total} | ${compact(data)}`);
-  return [
-    `📊 *RELATÓRIO GERAL ${regional} – ${date}*`,
-    SCOPE_NOTE,
-    '',
-    ...(cityLines.length > 0 ? cityLines : ['Nenhuma OS.']),
-    '',
-    `*TOTAL ${regional}*`,
-    ...detailLines(total),
-    '',
-    '*Por tipo:*',
-    ...typeLines(total),
-    '',
-    LEGEND,
-  ].join('\n');
+    `✅ Feitas: ${data.done}`,
+    `📅 Reagendadas: ${rescheduled}` + (data.positioned > 0 ? ` (${data.positioned} aguardando agendamento)` : ''),
+    `🔒 Encerradas pela regional: ${data.closedByRegional}`
+  );
+  if (data.notDone > 0) lines.push(`❌ Não realizadas: ${data.notDone}`);
+  if (data.transferred > 0) lines.push(`⇄ Transferidas para fora${city ? ' da cidade' : ' da regional'}: ${data.transferred}`);
+  lines.push(`⏳ Pendentes: ${data.pending}`);
+  lines.push('', '*Por tipo:*');
+  if (data.byType.length === 0) lines.push('Nenhuma OS.');
+  for (const { type, counts } of data.byType) lines.push(`• ${type}: ${counts.total} – ${typeSummary(counts)}`);
+  return lines.join('\n');
 }
 
 /** Hoje em YYYY-MM-DD no horário de Brasília. */
