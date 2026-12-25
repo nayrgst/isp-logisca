@@ -40,6 +40,7 @@ import {
   getTechnicianLoad,
   isParkedHubsoftCell,
   getCellWaiting,
+  getCellOpenLoad,
   isUnconfirmedHubsoftCell,
 } from '@/lib/board';
 import { isSerraDouradaCityName } from '@/lib/support';
@@ -574,7 +575,7 @@ export function KanbanBoard({
           section.forEach(({ cell, cityName }) =>
             lines.push(
               `• ${cell.technicians.map(memberText).join(' + ')} (${cityName})` +
-                (unconfirmed ? ` - ${getCellWaiting(cell)} OS na carga` : '')
+                (unconfirmed ? ` - ${getCellWaiting(cell)} OS na carga (${getCellOpenLoad(cell)})` : '')
             )
           );
         }

@@ -18,7 +18,7 @@
    - Depois de contar, a OS não sai do total do dia: termina como realizada,
      não realizada, posicionada, transferida, reagendada ou pendente.
    - OS que já entrou como aguardando agendamento nunca conta (alerta). */
-import { classifyLoad, classifyOrderType, isNotDoneClosure, type OrderCategory } from '@/lib/hubsoft/stages';
+import { classifyLoad, classifyOrderType, isNotDoneClosure, type LoadKind, type OrderCategory } from '@/lib/hubsoft/stages';
 
 export const VALIDATION_MS = 30 * 60 * 1000;
 export const DAY_START_TIME = '07:00';
@@ -293,4 +293,31 @@ export function resolveDayStatus(input: {
   if (!hasOpen) return { status: 'SEM_OS', alert: null };
   if (isToday && now < brtTime(selectedDate, PARK_AFTER_TIME)) return { status: 'AGUARDANDO_CONFIRMACAO', alert: null };
   return { status: 'SEM_CONFIRMACAO', alert: alertNow };
+}
+
+/* OS ainda na carga (pendentes, sem contar as que entraram aguardando), por
+   tipo. Some sozinha quando a OS sai da carga ou é finalizada: serve para ver
+   de relance se é Field/Delivery (preocupa) ou só Retirada/Lib. porta. */
+export const OPEN_LOAD_KINDS: { kind: LoadKind; label: string; main: boolean }[] = [
+  { kind: 'FIELD', label: 'Field', main: true },
+  { kind: 'DELIVERY', label: 'Delivery', main: true },
+  { kind: 'PICKUP', label: 'Retirada', main: false },
+  { kind: 'DOOR', label: 'Lib. porta', main: false },
+];
+
+export function openLoadByKind(entries: LedgerEntryView[]): Record<LoadKind, number> {
+  const counts: Record<LoadKind, number> = { FIELD: 0, DELIVERY: 0, PICKUP: 0, DOOR: 0 };
+  const seen = new Set<number>();
+  for (const entry of entries) {
+    if (entry.outcome !== 'PENDENTE' || entry.enteredWaiting || seen.has(entry.orderId)) continue;
+    seen.add(entry.orderId);
+    counts[classifyLoad(entry.type)]++;
+  }
+  return counts;
+}
+
+export function describeOpenLoad(counts: Record<LoadKind, number>) {
+  return OPEN_LOAD_KINDS.filter(({ kind }) => counts[kind] > 0)
+    .map(({ kind, label }) => `${counts[kind]} ${label}`)
+    .join(' · ');
 }

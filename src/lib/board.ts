@@ -14,7 +14,7 @@ import {
   visibleOrders,
   type StatusFilter,
 } from '@/lib/hubsoft/stages';
-import { summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
+import { describeOpenLoad, openLoadByKind, summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 function sortTechnicians(a: TechnicianWithCity, b: TechnicianWithCity) {
   if (a.order !== b.order) return a.order - b.order;
@@ -327,6 +327,11 @@ export function getCellLoad(cell: Pick<TechnicianCell, 'technicians'>) {
 }
 
 /** OS na carga que ainda não contam (técnico sem confirmação ou ausente), sem repetir. */
+/** OS ainda na carga do card, por tipo (ex.: "2 Field · 3 Retirada"). */
+export function getCellOpenLoad(cell: Pick<TechnicianCell, 'technicians'>) {
+  return describeOpenLoad(openLoadByKind(cell.technicians.flatMap((technician) => technician.hubsoft?.ledger?.entries ?? [])));
+}
+
 export function getCellWaiting(cell: Pick<TechnicianCell, 'technicians'>) {
   const seen = new Set<number>();
   for (const technician of cell.technicians) {

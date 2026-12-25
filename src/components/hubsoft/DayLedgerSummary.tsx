@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import {
+  OPEN_LOAD_KINDS,
   OUTCOME_LABELS,
+  openLoadByKind,
   type DayLedgerSummary as Summary,
   type DayStatus,
   type LedgerEntryView,
@@ -46,6 +48,28 @@ function Chip({ label, value, tone, title }: { label: string; value: number; ton
     <span className={`tabular rounded-control border border-line px-1.5 font-medium ${tone}`} title={title}>
       {label}: {value}
     </span>
+  );
+}
+
+/* Quantas OS ainda estão na carga e de que tipo: Field e Delivery em destaque,
+   Retirada e Lib. porta apagadas (não preocupam). */
+function OpenLoadKinds({ entries }: { entries: LedgerEntryView[] }) {
+  const counts = openLoadByKind(entries);
+  const kinds = OPEN_LOAD_KINDS.filter(({ kind }) => counts[kind] > 0);
+  if (kinds.length === 0) return null;
+  return (
+    <p className="mt-0.5 flex flex-wrap gap-1">
+      {kinds.map(({ kind, label, main }) => (
+        <span
+          key={kind}
+          className={`tabular rounded-control border px-1 ${
+            main ? 'border-current font-semibold' : 'border-line font-normal text-ink-subtle'
+          }`}
+        >
+          {counts[kind]} {label}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -106,9 +130,10 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday }: P
       </div>
 
       {statusLine && (
-        <p className={`rounded-control border px-1.5 py-0.5 text-[10px] font-medium ${alert ? alertTone : 'border-line text-ink-muted'}`}>
-          {statusLine}
-        </p>
+        <div className={`rounded-control border px-1.5 py-0.5 text-[10px] font-medium ${alert ? alertTone : 'border-line text-ink-muted'}`}>
+          <p>{statusLine}</p>
+          <OpenLoadKinds entries={entries} />
+        </div>
       )}
       {summary.enteredWaiting > 0 && (
         <p className="rounded-control border border-warn/50 bg-warn/10 px-1.5 py-0.5 text-[10px] font-medium text-warn">
