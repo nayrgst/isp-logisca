@@ -701,23 +701,29 @@ export function KanbanBoard({
   }, [visibleCityEntries]);
 
   async function handleCopyReport(regional: string, cityName: string | null) {
-    const dateKey = dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR();
-    const technicians = visibleCityEntries
-      .filter(({ city }) => city.regional === regional)
-      .flatMap(({ city, cells, idleCells }) => [
-        ...(cityName === null || (!city.isVirtual && city.name.split(' · ')[0] === cityName) ? cells : []),
-        ...idleCells.filter((idle) => cityName === null || idle.cityName === cityName).map(({ cell }) => cell),
-      ])
-      .flatMap((cell) => cell.technicians);
-    const text = buildReportText({
-      regional,
-      city: cityName,
-      date: formatDateKeyBR(dateKey),
-      data: buildReportData(technicians),
-    });
+    const date = formatDateKeyBR(dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR());
+    const entries = visibleCityEntries.filter(({ city }) => city.regional === regional);
+    const techniciansOf = (name: string | null) =>
+      entries
+        .flatMap(({ city, cells, idleCells }) => [
+          ...(name === null || (!city.isVirtual && city.name.split(' · ')[0] === name) ? cells : []),
+          ...idleCells.filter((idle) => name === null || idle.cityName === name).map(({ cell }) => cell),
+        ])
+        .flatMap((cell) => cell.technicians);
+    const report = (name: string | null) =>
+      buildReportText({ regional, city: name, date, data: buildReportData(techniciansOf(name)) });
+
+    // Regional completa: o total da regional e, embaixo, cada cidade com OS.
+    let text = report(cityName);
+    if (cityName === null) {
+      const cities = (reportRegionals.find((item) => item.regional === regional)?.cities ?? []).filter(
+        (name) => buildReportData(techniciansOf(name)).total > 0
+      );
+      text = [text, ...cities.map(report)].join('\n\n____________________________________________\n\n');
+    }
     try {
       await navigator.clipboard.writeText(text);
-      showToast(cityName ? `Relatório de ${cityName} copiado!` : `Relatório da ${regional} copiado!`, 'success');
+      showToast(cityName ? `Relatório de ${cityName} copiado!` : `Relatório da ${regional} e das cidades copiado!`, 'success');
     } catch {
       showToast('Não foi possível copiar.', 'error');
     }

@@ -65,7 +65,7 @@ export function ReportMenu({ regionals, onPick }: Props) {
                 onClick={() => pick(regional, null)}
                 className="w-full rounded-control px-2 py-1.5 text-left text-xs font-semibold text-ink transition-colors hover:bg-ink/5"
               >
-                {regional} · regional completa
+                {regional} · regional completa + cidades
               </button>
               {cities.map((city) => (
                 <button
