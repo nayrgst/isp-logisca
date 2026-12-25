@@ -81,8 +81,17 @@ export interface HubsoftOrderView {
   category: OrderCategory;
   /** Reagendada a partir do dia do quadro: nova data (YYYY-MM-DD) ou null (sem data). */
   rescheduledTo?: string | null;
-  /** Passou deste técnico para outro (nomes de quem ficou com ela). Continua na carga dele. */
+  /** Passou deste técnico para outro (nomes de quem ficou com ela). */
   transferredTo?: string[] | null;
+  /** Quando passou para o outro técnico (ISO). */
+  transferredAt?: string | null;
+  /** Acabou de chegar por transferência: ainda conta para quem estava com ela. */
+  incomingTransfer?: boolean;
+  /** Dia programado (YYYY-MM-DD). */
+  scheduledDay?: string | null;
+  /* Se a OS soma na carga do dia deste técnico (regras em view.server:
+     applyDayLoadRules). Sem o campo, vale a regra antiga (reagendada não soma). */
+  countsInLoad?: boolean;
   /** OS que o supervisor tirou da carga do técnico (vai para a fila sem técnico). */
   removedFrom?: { technicianHubsoftIds: number[]; names: string[]; by: string } | null;
 }
@@ -151,12 +160,13 @@ export function classifyLoad(type: string | null | undefined): LoadKind {
    Retirada e Lib. porta contam sempre, mesmo com a lista das opcionais
    oculta: a chave do quadro só esconde essas OS da lista. */
 export function countDayLoad(
-  orders: Array<Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'transferredTo'>>,
+  orders: Array<Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'countsInLoad'>>,
   showOptional: boolean
 ) {
   const load = { field: 0, delivery: 0, pickup: 0, door: 0 };
   for (const order of orders) {
-    if (order.stage === 'REAGENDADA') continue;
+    if (order.countsInLoad === false) continue;
+    if (order.countsInLoad === undefined && order.stage === 'REAGENDADA') continue;
     const kind = classifyLoad(order.type);
     if (kind === 'PICKUP') load.pickup++;
     else if (kind === 'DOOR') load.door++;
@@ -172,24 +182,69 @@ export interface HubsoftCounts {
   reserved: number;
   notStarted: number;
   rescheduled: number;
-  /** OS pendentes que foram para outro técnico (continuam na carga dele, com ⇄). */
+  /** OS que passaram deste técnico para outro (⇄): registro, só somam nos primeiros minutos. */
   transferred: number;
   finished: number;
+  /** Das finalizadas, as fechadas sem o serviço feito (cliente cancelou, não localizado…). */
+  notDone: number;
+  /** Carga do dia: tudo que soma no dia (pendentes, finalizadas e reagendadas daquele dia). */
+  dayTotal: number;
 }
 
 export function emptyCounts(): HubsoftCounts {
-  return { pending: 0, executing: 0, reserved: 0, notStarted: 0, rescheduled: 0, transferred: 0, finished: 0 };
+  return {
+    pending: 0,
+    executing: 0,
+    reserved: 0,
+    notStarted: 0,
+    rescheduled: 0,
+    transferred: 0,
+    finished: 0,
+    notDone: 0,
+    dayTotal: 0,
+  };
 }
 
-export function countOrders(orders: Array<Pick<HubsoftOrderView, 'stage' | 'transferredTo'>>): HubsoftCounts {
+/* Motivos de fechamento que contam como "não realizada": a OS foi finalizada
+   sem o serviço ser feito. Inviabilidade e equipamento não retirado contam
+   como feitas (o técnico foi ao local). */
+const NOT_DONE_CLOSURES = [
+  'CLIENTE CANCELOU',
+  'CLIENTE NAO LOCALIZADO',
+  'ABERTA INDEVIDAMENTE',
+  'DESISTENCIA',
+  'VENDA INDEVIDA',
+  'CONTRATO NAO ASSINADO',
+  'SOLICITACAO CANCELADA',
+  'NAO REALIZADA',
+  'NAO EXECUTADA',
+  'CANCELAMENTO',
+];
+
+export function isNotDoneClosure(reason: string | null | undefined) {
+  if (!reason) return false;
+  const normalized = reason.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  return NOT_DONE_CLOSURES.some((fragment) => normalized.includes(fragment));
+}
+
+export function countOrders(
+  orders: Array<Pick<HubsoftOrderView, 'stage' | 'transferredTo' | 'incomingTransfer' | 'countsInLoad' | 'closureReason'>>
+): HubsoftCounts {
   const counts = emptyCounts();
   for (const order of orders) {
     if (order.transferredTo) counts.transferred++;
+    // Transferida há mais de uns minutos (saiu da carga) ou chegando agora (ainda
+    // é de quem estava com ela): não entra nos números do técnico.
+    if (order.countsInLoad === false && (order.transferredTo || order.incomingTransfer)) continue;
+    if (order.countsInLoad ?? order.stage !== 'REAGENDADA') counts.dayTotal++;
     if (order.stage === 'EM_EXECUCAO') counts.executing++;
     else if (order.stage === 'RESERVADA') counts.reserved++;
     else if (order.stage === 'NAO_EXECUTADA') counts.notStarted++;
     else if (order.stage === 'REAGENDADA') counts.rescheduled++;
-    else if (order.stage === 'FINALIZADA') counts.finished++;
+    else if (order.stage === 'FINALIZADA') {
+      counts.finished++;
+      if (isNotDoneClosure(order.closureReason)) counts.notDone++;
+    }
   }
   counts.pending = counts.executing + counts.reserved + counts.notStarted;
   return counts;
@@ -200,9 +255,15 @@ export function mergeOrders(lists: Array<HubsoftOrderView[] | undefined>) {
   const byId = new Map<number, HubsoftOrderView>();
   for (const list of lists) {
     for (const order of list ?? []) {
-      // A mesma OS transferida (de quem saiu) e na carga de quem ficou: vale a da carga.
+      // A mesma OS em quem saiu (⇄) e em quem ficou: vale a cópia que soma na
+      // carga agora (nos primeiros minutos, a de quem saiu; depois, a de quem ficou).
       const current = byId.get(order.id);
-      if (current && !current.transferredTo && order.transferredTo) continue;
+      if (current) {
+        const currentCounts = current.countsInLoad ?? !current.transferredTo;
+        const orderCounts = order.countsInLoad ?? !order.transferredTo;
+        if (currentCounts && !orderCounts) continue;
+        if (currentCounts === orderCounts && !current.transferredTo && order.transferredTo) continue;
+      }
       byId.set(order.id, order);
     }
   }

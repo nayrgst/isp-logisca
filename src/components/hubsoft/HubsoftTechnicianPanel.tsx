@@ -43,9 +43,12 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
         <span
           className="font-semibold text-ink"
-          title={`Em execução: ${counts.executing} · Reservadas: ${counts.reserved} · Pendentes: ${counts.notStarted}`}
+          title={
+            'Carga do dia: tudo que esteve com ele no dia (pendentes, finalizadas e reagendadas). ' +
+            'Só diminui quando uma OS é transferida para outro técnico.'
+          }
         >
-          Carga <span className="tabular">{counts.pending}</span>
+          Carga <span className="tabular">{counts.dayTotal}</span>
         </span>
         {counts.pending > 0 && (
           <span className="tabular text-ink-subtle">
@@ -61,7 +64,7 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
         {counts.transferred > 0 && (
           <span
             className="tabular rounded-control border border-line-strong bg-surface px-1.5 font-medium text-ink-muted"
-            title="OS pendentes que passaram para outro técnico (continuam somando na carga)"
+            title="OS que passaram para outro técnico. Ficam aqui como registro; uns 20 minutos depois da transferência saem da carga dele e passam a contar para quem recebeu."
           >
             ⇄ Transferidas: {counts.transferred}
           </span>
@@ -82,7 +85,15 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom }: Props)
             style={{ width: `${finishedRatio * 100}%` }}
           />
         </div>
-        <span className="tabular shrink-0 text-[10px] text-ok">Finalizadas: {counts.finished}</span>
+        <span className="tabular shrink-0 text-[10px] text-ok">
+          Finalizadas: {counts.finished}
+          {counts.notDone > 0 && (
+            <span className="text-danger" title="Finalizadas sem o serviço feito (cliente cancelou, não localizado, desistência…)">
+              {' '}
+              ({counts.notDone} não realizadas)
+            </span>
+          )}
+        </span>
       </div>
 
       {bottleneck && (

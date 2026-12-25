@@ -14,13 +14,14 @@ export type OrderRow = Pick<
   | 'id' | 'number' | 'stage' | 'typeDescription' | 'clientCode' | 'clientName' | 'address'
   | 'cityName' | 'uf' | 'reference' | 'shift' | 'scheduledAt' | 'startedAt' | 'finishedAt'
   | 'closureReason' | 'latitude' | 'longitude' | 'technicianHubsoftIds' | 'assignedHubsoftIds' | 'regional'
+  | 'scheduledDateKey'
 >;
 
 const ORDER_SELECT = {
   id: true, number: true, stage: true, typeDescription: true, clientCode: true, clientName: true,
   address: true, cityName: true, uf: true, reference: true, shift: true, scheduledAt: true,
   startedAt: true, finishedAt: true, closureReason: true, latitude: true, longitude: true,
-  technicianHubsoftIds: true, assignedHubsoftIds: true, regional: true,
+  technicianHubsoftIds: true, assignedHubsoftIds: true, regional: true, scheduledDateKey: true,
 } satisfies Prisma.HubsoftOrderSelect;
 
 export function toOrderView(order: OrderRow): HubsoftOrderView {
@@ -50,6 +51,7 @@ export function toOrderView(order: OrderRow): HubsoftOrderView {
     mapsQuery,
     fromLastTechnician: order.technicianHubsoftIds.length === 0 && order.assignedHubsoftIds.length > 0,
     category: classifyOrderType(order.typeDescription),
+    scheduledDay: order.scheduledDateKey,
   };
 }
 
@@ -186,18 +188,32 @@ export async function addRescheduledFromDate(
   }
 }
 
-/* OS pendentes que passaram do técnico para outro no dia do quadro: ficam na
-   lista e na carga de quem saiu, marcadas com ⇄ (transferida). */
+/** Minutos depois da transferência em que a OS passa de vez para quem recebeu. */
+export const TRANSFER_SETTLE_MS = 20 * 60 * 1000;
+/** Técnico fixado numa cidade que ficou sem OS por transferência: depois disso vai para "Sem OS na carga". */
+export const EMPTIED_RELEASE_MS = 2 * 60 * 60 * 1000;
+
+/* OS que passaram do técnico para outro no dia do quadro. Quem saiu continua
+   vendo a OS com ⇄ (registro de que ela esteve com ele); ela só sai da carga
+   dele depois de TRANSFER_SETTLE_MS. Quem recebeu só passa a contá-la depois
+   disso (incomingTransfer até lá). */
 export async function addTransfersForDate(
   byTechnician: Map<number, HubsoftOrderView[]>,
   selectedDate: string,
   hubsoftIds: number[],
-  nameByHubsoftId: Map<number, string>
+  nameByHubsoftId: Map<number, string>,
+  now: Date = new Date()
 ) {
   if (hubsoftIds.length === 0) return;
   const records = await prisma.hubsoftTransfer.findMany({
-    where: { dateKey: selectedDate, fromHubsoftId: { in: hubsoftIds } },
-    select: { orderId: true, fromHubsoftId: true, toHubsoftIds: true },
+    where: {
+      dateKey: selectedDate,
+      OR: [
+        { fromHubsoftId: { in: hubsoftIds } },
+        { toHubsoftIds: { hasSome: hubsoftIds }, createdAt: { gte: new Date(now.getTime() - TRANSFER_SETTLE_MS) } },
+      ],
+    },
+    select: { orderId: true, fromHubsoftId: true, toHubsoftIds: true, createdAt: true },
     orderBy: { createdAt: 'asc' },
   });
   if (records.length === 0) return;
@@ -206,8 +222,15 @@ export async function addTransfersForDate(
     select: ORDER_SELECT,
   });
   const rowById = new Map(rows.map((row) => [row.id, row]));
+  const wanted = new Set(hubsoftIds);
 
-  for (const record of records) {
+  // A última transferência de cada OS por quem saiu (a OS pode ter passado
+  // por vários técnicos).
+  const lastOut = new Map<string, (typeof records)[number]>();
+  for (const record of records) lastOut.set(`${record.orderId}:${record.fromHubsoftId}`, record);
+
+  for (const record of lastOut.values()) {
+    if (!wanted.has(record.fromHubsoftId)) continue;
     const row = rowById.get(record.orderId);
     if (!row) continue;
     const list = byTechnician.get(record.fromHubsoftId) ?? [];
@@ -217,9 +240,64 @@ export async function addTransfersForDate(
     list.push({
       ...toOrderView(row),
       transferredTo: holders.map((id) => nameByHubsoftId.get(id) ?? `técnico ${id}`),
+      transferredAt: record.createdAt.toISOString(),
     });
     byTechnician.set(record.fromHubsoftId, list);
   }
+
+  // Chegou há poucos minutos: ainda não soma para quem recebeu.
+  for (const record of records) {
+    if (now.getTime() - record.createdAt.getTime() >= TRANSFER_SETTLE_MS) continue;
+    for (const receiver of record.toHubsoftIds) {
+      const list = byTechnician.get(receiver);
+      if (!list) continue;
+      const index = list.findIndex((order) => order.id === record.orderId && !order.transferredTo);
+      if (index >= 0) list[index] = { ...list[index], incomingTransfer: true };
+    }
+  }
+}
+
+/* Carga do dia de cada técnico: o que soma em FIELD/DELIVERY/… e nos números
+   do card. O que o técnico fez com a OS no dia continua contando (finalizada,
+   não realizada, reagendada por ele); só a transferência tira a OS da carga,
+   e só depois de TRANSFER_SETTLE_MS. Reagendada de outro dia que ainda aparece
+   no quadro de hoje (atrasada) não soma. Cada técnico recebe cópias, porque a
+   mesma OS pode estar em várias listas com regras diferentes. */
+export function applyDayLoadRules(
+  byTechnician: Map<number, HubsoftOrderView[]>,
+  selectedDate: string,
+  now: Date = new Date()
+) {
+  for (const [hubsoftId, list] of byTechnician) {
+    byTechnician.set(
+      hubsoftId,
+      list.map((order) => {
+        let countsInLoad = true;
+        if (order.transferredTo) {
+          const at = order.transferredAt ? new Date(order.transferredAt).getTime() : 0;
+          countsInLoad = now.getTime() - at < TRANSFER_SETTLE_MS;
+        } else if (order.incomingTransfer) {
+          countsInLoad = false;
+        } else if (order.stage === 'REAGENDADA') {
+          countsInLoad = order.rescheduledTo !== undefined || order.scheduledDay === selectedDate;
+        }
+        return { ...order, countsInLoad };
+      })
+    );
+  }
+}
+
+/* Técnico que ficou sem nada na carga porque as OS foram transferidas, há
+   pelo menos EMPTIED_RELEASE_MS: mesmo fixado numa cidade pelo supervisor,
+   vai para "Sem OS na carga". */
+export function wasEmptiedByTransfers(orders: HubsoftOrderView[] | undefined, now: Date = new Date()) {
+  if (!orders || orders.length === 0) return false;
+  if (orders.some((order) => order.countsInLoad !== false)) return false;
+  const times = orders
+    .filter((order) => order.transferredTo && order.transferredAt)
+    .map((order) => new Date(order.transferredAt as string).getTime());
+  if (times.length === 0) return false;
+  return now.getTime() - Math.max(...times) >= EMPTIED_RELEASE_MS;
 }
 
 export function buildTechnicianHubsoft(orders: HubsoftOrderView[] | undefined) {

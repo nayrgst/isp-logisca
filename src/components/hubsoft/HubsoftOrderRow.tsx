@@ -104,6 +104,11 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
           <span className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-ink-subtle">
             <span className={`font-medium ${tone.text}`}>{STAGE_SHORT_LABELS[order.stage]}</span>
             {order.transferredTo && <span className="text-ink-muted">· transferida</span>}
+            {order.incomingTransfer && (
+              <span className="text-ink-muted" title="Chegou por transferência há poucos minutos; passa a contar na carga dele em seguida">
+                · chegando
+              </span>
+            )}
             {timeLabel && <span className="tabular">· {timeLabel}</span>}
             {isLongExecution && <span className="font-semibold text-danger">· +2h30 em execução</span>}
           </span>
@@ -163,7 +168,12 @@ export function HubsoftOrderRow({ order, now, action }: Props) {
             </p>
           )}
           {order.transferredTo && order.transferredTo.length > 0 && (
-            <p className="text-ink-muted">Transferida para {order.transferredTo.join(' e ')}.</p>
+            <p className="text-ink-muted">
+              Transferida para {order.transferredTo.join(' e ')}
+              {order.transferredAt &&
+                ` às ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(order.transferredAt))}`}
+              {order.countsInLoad === false ? ' (já não conta na carga dele).' : ' (ainda conta na carga dele por alguns minutos).'}
+            </p>
           )}
           {order.rescheduledTo !== undefined && (
             <p className="text-absent">

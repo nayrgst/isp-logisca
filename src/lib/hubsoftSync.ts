@@ -693,7 +693,11 @@ async function syncOrders(
 
     // OS pendente que passou para outro técnico: quem saiu continua vendo a OS
     // no dia da carga (hoje, se ela já estava atrasada; senão, o dia dela).
-    if (previous?.status === 'pendente' && order.status === 'pendente' && current.length > 0) {
+    // Vale também quando, entre duas coletas, ela trocou de técnico e já foi
+    // finalizada ou posicionada (aguardando agendamento) por quem recebeu.
+    // Se estava aguardando agendamento, quem a tinha já a posicionou: é
+    // reagendamento dele, não transferência.
+    if (previous?.status === 'pendente' && current.length > 0) {
       const leavers = previous.technicianHubsoftIds.filter((id) => !current.includes(id));
       const scheduled = previous.scheduledDateKey ?? todayKey;
       const dateKey = scheduled > todayKey ? scheduled : todayKey;

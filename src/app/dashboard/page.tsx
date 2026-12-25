@@ -15,6 +15,8 @@ import {
   groupOrdersByTechnician,
   addRescheduledFromDate,
   addTransfersForDate,
+  applyDayLoadRules,
+  wasEmptiedByTransfers,
   loadHubsoftOrdersForDate,
 } from '@/lib/hubsoft/view.server';
 
@@ -93,10 +95,12 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       })
     ).map((technician) => [technician.hubsoftId as number, technician.name])
   );
+  const now = new Date();
   await Promise.all([
     addRescheduledFromDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds),
-    addTransfersForDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds, transferNames),
+    addTransfersForDate(hubsoftByTechnician, selectedDate, scopeHubsoftIds, transferNames, now),
   ]);
+  applyDayLoadRules(hubsoftByTechnician, selectedDate, now);
   applyLoadRemovals(
     hubsoftByTechnician,
     unassignedOrders,
@@ -163,7 +167,13 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           ? buildTechnicianHubsoft(hubsoftByTechnician.get(technician.hubsoftId))
           : null,
       order: plan?.order ?? technician.order,
-      pinned: plan?.pinned ?? false,
+      // Fixado numa cidade, mas as OS foram todas transferidas há um tempo: vai
+      // para "Sem OS na carga". Quem o supervisor pôs em Ausente fica lá.
+      pinned:
+        (plan?.pinned ?? false) &&
+        (resolvedOnLeave ||
+          technician.hubsoftId === null ||
+          !wasEmptiedByTransfers(hubsoftByTechnician.get(technician.hubsoftId), now)),
       sharedCellId: dayState.sharedCellId,
       city:
         resolvedOnLeave || !resolvedCityId

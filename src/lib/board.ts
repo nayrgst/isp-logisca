@@ -202,7 +202,7 @@ export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean)
 }
 
 /* Técnico (ou dupla) do Hubsoft sem nenhuma OS na carga do dia: nada em
-   execução, reservado, pendente nem finalizado no dia (reagendada não conta).
+   execução, reservado, pendente, finalizado nem reagendado no dia (ver applyDayLoadRules).
    Vai para o card do fim da regional, junto com os ausentes. Técnico só
    manual (sem vínculo com o Hubsoft) não entra: a carga dele é digitada. */
 export function isIdleHubsoftCell(cell: Pick<TechnicianCell, 'technicians'>) {
