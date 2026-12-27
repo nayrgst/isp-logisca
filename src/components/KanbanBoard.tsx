@@ -831,62 +831,71 @@ export function KanbanBoard({
   // lista os que têm Field ou Delivery abertas; os demais só são contados.
   const ledgerAlerts = useMemo(() => {
     const technicians: AbsentLoadTechnician[] = [];
+    // OS Field/Delivery de dias anteriores ainda pendentes com técnico que não
+    // está atuando: não contam hoje, ficam numa seção própria para limpar.
+    const late: AbsentLoadTechnician[] = [];
     let othersCount = 0;
     for (const { city } of visibleCityEntries) {
       const cityName = city.name.split(' · ')[0];
       for (const technician of city.technicians) {
         const ledger = technician.hubsoft?.ledger;
         // Infra não entra (nem técnico de infra, nem OS de infra).
-        if (!ledger?.alert || technician.hasInfra || isInfraCityName(cityName) || isRegionalDesk(technician.name))
-          continue;
-        const openEntries = ledger.entries.filter((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
-        const isUnconfirmed = ledger.status === 'SEM_CONFIRMACAO';
-        if (!isUnconfirmed && !(ledger.status === 'AUSENTE' && openEntries.length > 0)) continue;
+        if (!ledger || technician.hasInfra || isInfraCityName(cityName) || isRegionalDesk(technician.name)) continue;
+        if (ledger.status === 'ATUANDO' || ledger.status === 'PLANEJAMENTO') continue;
 
         const live = new Map(
           (technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders ?? []).map((order) => [order.id, order])
         );
-        const seen = new Set<number>();
-        const orders: AbsentLoadTechnician['orders'] = [];
-        let field = 0;
-        let delivery = 0;
-        for (const entry of openEntries) {
-          if (seen.has(entry.orderId)) continue;
-          seen.add(entry.orderId);
-          if (/\bINFRA\b/i.test(entry.type ?? '')) continue;
-          const kind = classifyLoad(entry.type);
-          if (kind === 'FIELD') field++;
-          else if (kind === 'DELIVERY') delivery++;
-          else continue;
-          orders.push({ entry, order: live.get(entry.orderId) ?? null });
-        }
-        if (orders.length === 0) {
-          othersCount++;
-          continue;
-        }
-        technicians.push({
+        const pick = (overdue: boolean) => {
+          const seen = new Set<number>();
+          const orders: AbsentLoadTechnician['orders'] = [];
+          let field = 0;
+          let delivery = 0;
+          let open = 0;
+          for (const entry of ledger.entries) {
+            if (entry.outcome !== 'PENDENTE' || entry.enteredWaiting || entry.overdue !== overdue) continue;
+            if (seen.has(entry.orderId)) continue;
+            seen.add(entry.orderId);
+            open++;
+            if (/\bINFRA\b/i.test(entry.type ?? '')) continue;
+            const kind = classifyLoad(entry.type);
+            if (kind === 'FIELD') field++;
+            else if (kind === 'DELIVERY') delivery++;
+            else continue;
+            orders.push({ entry, order: live.get(entry.orderId) ?? null });
+          }
+          return { orders, field, delivery, open };
+        };
+        const status: AbsentLoadTechnician['status'] =
+          ledger.status === 'SEM_CONFIRMACAO' ? 'SEM_CONFIRMACAO' : ledger.status === 'SEM_OS' ? 'SEM_OS' : 'AUSENTE';
+        const base = {
           id: technician.id,
           name: technician.displayName ?? technician.name,
           location: city.isVirtual
             ? `Ausente · ${city.regional}`
-            : isUnconfirmed
-              ? `Ausente · ${city.regional} → Sem confirmação (${cityName})`
-              : `${cityName} · ${city.regional}`,
-          status: isUnconfirmed ? 'SEM_CONFIRMACAO' : 'AUSENTE',
+            : status === 'AUSENTE'
+              ? `${cityName} · ${city.regional}`
+              : `Ausente · ${city.regional} → ${status === 'SEM_OS' ? 'Sem OS na carga' : 'Sem confirmação'} (${cityName})`,
+          status,
           red: ledger.alert === 'RED',
-          field,
-          delivery,
-          orders,
-        });
+        };
+
+        const today = pick(false);
+        if (ledger.alert && (status === 'SEM_CONFIRMACAO' || (status === 'AUSENTE' && today.open > 0))) {
+          if (today.orders.length > 0) technicians.push({ ...base, ...today });
+          else othersCount++;
+        }
+        const overdue = pick(true);
+        if (overdue.orders.length > 0) late.push({ ...base, ...overdue });
       }
     }
-    technicians.sort(
-      (a, b) =>
-        Number(b.red) - Number(a.red) ||
-        b.field + b.delivery - (a.field + a.delivery) ||
-        a.name.localeCompare(b.name, 'pt-BR')
-    );
-    return { technicians, othersCount };
+    const byWeight = (a: AbsentLoadTechnician, b: AbsentLoadTechnician) =>
+      Number(b.red) - Number(a.red) ||
+      b.field + b.delivery - (a.field + a.delivery) ||
+      a.name.localeCompare(b.name, 'pt-BR');
+    technicians.sort(byWeight);
+    late.sort(byWeight);
+    return { technicians, late, othersCount };
   }, [visibleCityEntries]);
 
   function handleDragStart(event: DragStartEvent) {
@@ -1513,6 +1522,7 @@ export function KanbanBoard({
         <AbsentLoadAlert
           technicians={ledgerAlerts.technicians}
           othersCount={ledgerAlerts.othersCount}
+          late={ledgerAlerts.late}
           dayKey={dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR()}
         />
         <div className="ml-auto">

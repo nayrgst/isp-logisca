@@ -120,7 +120,8 @@ export function buildDayReport(technicians: ReportTechnician[], regionals: strin
     if (!ledger) continue;
     const acting = ledger.status === 'ATUANDO' || ledger.status === 'PLANEJAMENTO';
     for (const entry of ledger.entries) {
-      if (!isReportEntry(entry) || entry.enteredWaiting) continue;
+      // De dia anterior sem ele trabalhar: é do relatório daquele dia.
+      if (!isReportEntry(entry) || entry.enteredWaiting || entry.overdue) continue;
       // Saiu antes de validar: nunca foi dele.
       if (!entry.validated && entry.outcome !== 'PENDENTE') continue;
       const order: ReportOrder = {

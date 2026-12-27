@@ -66,7 +66,16 @@ export interface LedgerEntryView {
   validated: boolean;
   /** Entrou já como aguardando agendamento (não conta). */
   enteredWaiting: boolean;
+  /** Agendada para um dia anterior e passou para este sem ele trabalhar nela: não conta hoje. */
+  overdue: boolean;
+  /** Dia agendado no Hubsoft (YYYY-MM-DD). */
+  scheduledDay: string | null;
   closureReason: string | null;
+}
+
+/** Não entra na carga do dia: entrou já aguardando agendamento, ou ficou de dia anterior. */
+export function isUncounted(entry: Pick<LedgerEntryView, 'enteredWaiting' | 'overdue'>) {
+  return entry.enteredWaiting || entry.overdue;
 }
 
 export interface TechnicianDayLedger {
@@ -91,12 +100,14 @@ export interface DayLedgerSummary {
   /** Na carga mas sem contar (técnico sem confirmação ou ausente). */
   waiting: number;
   enteredWaiting: number;
+  /** OS de dias anteriores que passaram para este dia sem ele trabalhar nelas. */
+  overdue: number;
   load: { field: number; delivery: number; pickup: number; door: number; corrective: number };
 }
 
 /** A entrada soma na carga do dia do técnico. */
 export function countsForTechnician(entry: LedgerEntryView, status: DayStatus) {
-  if (entry.enteredWaiting) return false;
+  if (isUncounted(entry)) return false;
   if (status === 'PLANEJAMENTO') return entry.outcome === 'PENDENTE' || entry.validated;
   return status === 'ATUANDO' && entry.validated;
 }
@@ -115,6 +126,7 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     validating: 0,
     waiting: 0,
     enteredWaiting: 0,
+    overdue: 0,
     load: { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 },
   };
   for (const entry of ledger.entries) {
@@ -126,6 +138,10 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     if (hidden && kind !== 'PICKUP' && kind !== 'DOOR') continue;
     if (entry.enteredWaiting) {
       summary.enteredWaiting++;
+      continue;
+    }
+    if (entry.overdue) {
+      if (entry.outcome === 'PENDENTE') summary.overdue++;
       continue;
     }
     const open = entry.outcome === 'PENDENTE';
@@ -185,6 +201,27 @@ export interface LedgerRow {
   leftAt: Date | null;
   exitKind: string | null;
   exitTo: string | null;
+  /** Dia agendado da OS no Hubsoft agora (vem de hubsoft_orders). */
+  scheduledDateKey?: string | null;
+  /** Já estava na carga dele num dia anterior e não saiu: a sincronização só a passou para este dia. */
+  carried?: boolean;
+}
+
+/* OS que ficou pendente de um dia anterior e a sincronização passou para a
+   carga dele neste dia. Só conta se ele trabalhar nela no dia (em execução ou
+   realizada). Senão é "atrasada": aparece, mas não é carga dele no dia, nem
+   quando a regional reagenda ou transfere depois. */
+export function isCarriedOverdue(
+  row: Pick<LedgerRow, 'dateKey' | 'carried' | 'lastStage' | 'finishedAt' | 'closureReason' | 'leftAt' | 'scheduledDateKey'>,
+  selectedDate: string
+) {
+  if (row.dateKey !== selectedDate || !row.carried) return false;
+  // Ainda com ele e a regional pôs para este dia: agora é carga do dia.
+  if (!row.leftAt && !row.finishedAt && row.scheduledDateKey && row.scheduledDateKey >= selectedDate) return false;
+  const worked =
+    row.lastStage === 'EM_EXECUCAO' ||
+    (row.finishedAt !== null && row.finishedAt >= brtTime(selectedDate, '00:00') && !isNotDoneClosure(row.closureReason));
+  return !worked;
 }
 
 /** Horário de Brasília (UTC-3, sem horário de verão) de um dia. */
@@ -248,6 +285,8 @@ export function toEntryView(
     atStart,
     validated,
     enteredWaiting,
+    overdue: isCarriedOverdue(row, selectedDate),
+    scheduledDay: row.scheduledDateKey ?? null,
     closureReason: row.closureReason,
   };
 }
@@ -264,7 +303,7 @@ export function resolveDayStatus(input: {
   rows: LedgerRow[];
 }): { status: DayStatus; alert: 'AMBER' | 'RED' | null } {
   const { selectedDate, todayDate, now, entries } = input;
-  const openEntries = entries.filter((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
+  const openEntries = entries.filter((entry) => entry.outcome === 'PENDENTE' && !isUncounted(entry));
   const hasOpen = openEntries.length > 0;
   const isToday = selectedDate === todayDate;
   const alertNow = !isToday
@@ -313,7 +352,7 @@ export function openLoadByKind(entries: LedgerEntryView[]): Record<LoadKind, num
   const counts: Record<LoadKind, number> = { FIELD: 0, DELIVERY: 0, PICKUP: 0, DOOR: 0, CORRECTIVE: 0 };
   const seen = new Set<number>();
   for (const entry of entries) {
-    if (entry.outcome !== 'PENDENTE' || entry.enteredWaiting || seen.has(entry.orderId)) continue;
+    if (entry.outcome !== 'PENDENTE' || isUncounted(entry) || seen.has(entry.orderId)) continue;
     seen.add(entry.orderId);
     counts[classifyLoad(entry.type)]++;
   }

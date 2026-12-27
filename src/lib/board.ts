@@ -14,7 +14,7 @@ import {
   visibleOrders,
   type StatusFilter,
 } from '@/lib/hubsoft/stages';
-import { describeOpenLoad, openLoadByKind, summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
+import { describeOpenLoad, isUncounted, openLoadByKind, summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 function sortTechnicians(a: TechnicianWithCity, b: TechnicianWithCity) {
   if (a.order !== b.order) return a.order - b.order;
@@ -342,7 +342,7 @@ export function getCellWaiting(cell: Pick<TechnicianCell, 'technicians'>) {
   const seen = new Set<number>();
   for (const technician of cell.technicians) {
     for (const entry of technician.hubsoft?.ledger?.entries ?? []) {
-      if (entry.outcome === 'PENDENTE' && !entry.enteredWaiting) seen.add(entry.orderId);
+      if (entry.outcome === 'PENDENTE' && !isUncounted(entry)) seen.add(entry.orderId);
     }
   }
   return seen.size;

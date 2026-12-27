@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { brtTime, type LedgerRow } from '@/lib/hubsoft/dayLedger';
+import { brtTime, isCarriedOverdue, type LedgerRow } from '@/lib/hubsoft/dayLedger';
 
 const ROW_SELECT = {
   technicianHubsoftId: true,
@@ -44,9 +44,40 @@ export async function loadDayLedger(selectedDate: string, hubsoftIds: number[]) 
     orderBy: { enteredAt: 'asc' },
   });
 
-  for (const row of rows) {
-    // Mexeu em alguma OS hoje (a que entrou já aguardando não é ação dele).
-    if (row.actedAt && row.actedAt >= dayStart && row.actedAt < dayEnd && row.enteredStage !== 'REAGENDADA') {
+  // Dia agendado de cada OS e as que já estavam na carga do mesmo técnico num
+  // dia anterior sem sair (ficaram pendentes e só passaram para este dia).
+  const orderIds = Array.from(new Set(rows.map((row) => row.orderId)));
+  const [scheduledRows, carriedRows] = await Promise.all([
+    prisma.hubsoftOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, scheduledDateKey: true } }),
+    prisma.hubsoftLoadEntry.findMany({
+      where: {
+        technicianHubsoftId: { in: hubsoftIds },
+        orderId: { in: orderIds },
+        dateKey: { lt: selectedDate },
+        leftAt: null,
+        finishedAt: null,
+      },
+      select: { technicianHubsoftId: true, orderId: true },
+    }),
+  ]);
+  const scheduled = new Map(scheduledRows.map((order) => [order.id, order.scheduledDateKey] as const));
+  const carried = new Set(carriedRows.map((row) => `${row.technicianHubsoftId}|${row.orderId}`));
+
+  for (const base of rows) {
+    const row: LedgerRow = {
+      ...base,
+      scheduledDateKey: scheduled.get(base.orderId) ?? null,
+      carried: carried.has(`${base.technicianHubsoftId}|${base.orderId}`),
+    };
+    // Mexeu em alguma OS hoje (a que entrou já aguardando não é ação dele, nem
+    // a de dia anterior que só passou para hoje).
+    if (
+      row.actedAt &&
+      row.actedAt >= dayStart &&
+      row.actedAt < dayEnd &&
+      row.enteredStage !== 'REAGENDADA' &&
+      !isCarriedOverdue(row, selectedDate)
+    ) {
       activeOnDay.add(row.technicianHubsoftId);
     }
     const finishedToday = row.finishedAt && row.finishedAt >= dayStart && row.finishedAt < dayEnd;

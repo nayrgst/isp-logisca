@@ -183,6 +183,12 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday, ord
           {summary.enteredWaiting} OS entraram na carga já como aguardando agendamento (não contam).
         </p>
       )}
+      {summary.overdue > 0 && (
+        <p className="rounded-control border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+          {summary.overdue} OS de dias anteriores ainda pendentes com ele no Hubsoft (não contam hoje): reagende,
+          transfira ou tire da carga.
+        </p>
+      )}
 
       {entries.length > 0 && (
         <>
@@ -199,7 +205,9 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday, ord
               {entries.map((entry) => {
                 const notCounted = entry.enteredWaiting
                   ? 'entrou já aguardando agendamento'
-                  : !entry.validated
+                  : entry.overdue
+                    ? `atrasada: agendada para ${entry.scheduledDay?.slice(8, 10)}/${entry.scheduledDay?.slice(5, 7)} (não conta hoje)`
+                    : !entry.validated
                     ? entry.outcome === 'PENDENTE'
                       ? 'em validação'
                       : 'saiu antes de validar (não contou)'
