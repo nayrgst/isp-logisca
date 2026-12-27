@@ -1480,8 +1480,15 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None, inicio_consulta=None)
             and not eh_status_finalizado(st_reg)
             and plano.get("_controle_ultima_verificacao") != agora_str
         ):
+            # Sumida há mais de uma coleta: uma OS pulada só porque a lista
+            # andou durante a paginação volta na coleta seguinte.
             dt_prog = parse_data_flexivel(plano.get("data_inicio_programado"), "")
-            if dt_prog is not None and dt_prog.date() >= inicio_consulta:
+            if (
+                dt_prog is not None
+                and dt_prog.date() >= inicio_consulta
+                and dt_verif is not None
+                and (agora - dt_verif) > timedelta(minutes=15)
+            ):
                 chaves_fora_da_consulta.append(chave)
                 continue
 
@@ -1844,8 +1851,10 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
             context.close()
 
     print("4/4 - Analisando e atualizando o arquivo JSON...")
-    # Só com a coleta completa as abertas que não voltaram saem na hora.
-    coleta_completa = bool(total_esperado) and len(registros_ciclo) >= total_esperado
+    # Só com a coleta completa as abertas que não voltaram saem na hora. A
+    # lista anda durante a paginação (OS entram/saem), então a contagem quase
+    # nunca bate exata: aceita até 1% a menos.
+    coleta_completa = bool(total_esperado) and len(registros_ciclo) >= total_esperado * 0.99
     banco_atualizado, colunas_ordenadas, stats = sincronizar_e_limpar_base(
         registros_ciclo, agora=datetime.now(), inicio_consulta=dt_hoje if coleta_completa else None
     )
