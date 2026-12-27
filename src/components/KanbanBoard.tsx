@@ -60,6 +60,7 @@ import {
 } from '@/lib/regionalView';
 import { compareRegionals, getRegionalUf } from '@/lib/regional';
 import {
+  classifyLoad,
   countOrders,
   mergeOrders,
   STATUS_FILTER_OPTIONS,
@@ -68,6 +69,7 @@ import {
 } from '@/lib/hubsoft/stages';
 import { ProfileFilterChips } from '@/components/hubsoft/ProfileFilterChips';
 import { HubsoftSummaryBar, type SummaryOrder } from '@/components/hubsoft/HubsoftSummaryBar';
+import { AbsentLoadAlert, type AbsentLoadTechnician } from '@/components/hubsoft/AbsentLoadAlert';
 import {
   UnassignedOrdersPanel,
   type UnassignedOrder,
@@ -809,24 +811,66 @@ export function KanbanBoard({
   }
 
   // Técnicos das colunas visíveis sem confirmação (depois das 8h30) ou
-  // ausentes com OS na carga: aviso no topo para a conferência.
-  const ledgerAlerts = (() => {
-    let unconfirmed = 0;
-    let absentWithOrders = 0;
-    let red = false;
+  // ausentes com OS na carga: aviso no topo para a conferência. Só entram na
+  // lista os que têm Field ou Delivery abertas; os demais só são contados.
+  const ledgerAlerts = useMemo(() => {
+    const technicians: AbsentLoadTechnician[] = [];
+    let othersCount = 0;
     for (const { city } of visibleCityEntries) {
+      const cityName = city.name.split(' · ')[0];
       for (const technician of city.technicians) {
         const ledger = technician.hubsoft?.ledger;
-        if (!ledger) continue;
-        const open = ledger.entries.some((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
-        if (ledger.status === 'SEM_CONFIRMACAO' && ledger.alert) unconfirmed++;
-        else if (ledger.status === 'AUSENTE' && open && ledger.alert) absentWithOrders++;
-        else continue;
-        if (ledger.alert === 'RED') red = true;
+        // Infra não entra (nem técnico de infra, nem OS de infra).
+        if (!ledger?.alert || technician.hasInfra || isInfraCityName(cityName)) continue;
+        const openEntries = ledger.entries.filter((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
+        const isUnconfirmed = ledger.status === 'SEM_CONFIRMACAO';
+        if (!isUnconfirmed && !(ledger.status === 'AUSENTE' && openEntries.length > 0)) continue;
+
+        const live = new Map(
+          (technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders ?? []).map((order) => [order.id, order])
+        );
+        const seen = new Set<number>();
+        const orders: AbsentLoadTechnician['orders'] = [];
+        let field = 0;
+        let delivery = 0;
+        for (const entry of openEntries) {
+          if (seen.has(entry.orderId)) continue;
+          seen.add(entry.orderId);
+          if (/\bINFRA\b/i.test(entry.type ?? '')) continue;
+          const kind = classifyLoad(entry.type);
+          if (kind === 'FIELD') field++;
+          else if (kind === 'DELIVERY') delivery++;
+          else continue;
+          orders.push({ entry, order: live.get(entry.orderId) ?? null });
+        }
+        if (orders.length === 0) {
+          othersCount++;
+          continue;
+        }
+        technicians.push({
+          id: technician.id,
+          name: technician.displayName ?? technician.name,
+          location: city.isVirtual
+            ? `Ausente · ${city.regional}`
+            : isUnconfirmed
+              ? `Ausente · ${city.regional} → Sem confirmação (${cityName})`
+              : `${cityName} · ${city.regional}`,
+          status: isUnconfirmed ? 'SEM_CONFIRMACAO' : 'AUSENTE',
+          red: ledger.alert === 'RED',
+          field,
+          delivery,
+          orders,
+        });
       }
     }
-    return { unconfirmed, absentWithOrders, red };
-  })();
+    technicians.sort(
+      (a, b) =>
+        Number(b.red) - Number(a.red) ||
+        b.field + b.delivery - (a.field + a.delivery) ||
+        a.name.localeCompare(b.name, 'pt-BR')
+    );
+    return { technicians, othersCount };
+  }, [visibleCityEntries]);
 
   function handleDragStart(event: DragStartEvent) {
     const cell = findCellById(String(event.active.id));
@@ -1449,18 +1493,7 @@ export function KanbanBoard({
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
-        {ledgerAlerts.unconfirmed + ledgerAlerts.absentWithOrders > 0 && (
-          <span
-            className={`rounded-control border px-2 py-0.5 text-xs font-medium ${
-              ledgerAlerts.red ? 'border-danger/50 bg-danger/10 text-danger' : 'border-warn/50 bg-warn/10 text-warn'
-            }`}
-            title="Técnicos com OS na carga que não contam para ninguém até alguém conferir: veja as seções do card Ausente."
-          >
-            ⚠ {ledgerAlerts.unconfirmed > 0 && `${ledgerAlerts.unconfirmed} sem confirmação`}
-            {ledgerAlerts.unconfirmed > 0 && ledgerAlerts.absentWithOrders > 0 && ' · '}
-            {ledgerAlerts.absentWithOrders > 0 && `${ledgerAlerts.absentWithOrders} ausentes com OS`}
-          </span>
-        )}
+        <AbsentLoadAlert technicians={ledgerAlerts.technicians} othersCount={ledgerAlerts.othersCount} />
         <div className="ml-auto">
           {isChangingDate ? (
             <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">

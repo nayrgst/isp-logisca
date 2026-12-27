@@ -481,6 +481,7 @@ export function TechnicianCard({
     <div
       ref={draggable ? sortable.setNodeRef : undefined}
       style={draggable ? style : undefined}
+      data-technician-ids={embedded ? undefined : technician.id}
       className={`group relative select-none rounded-card border px-3 py-2.5 ease-out-quart ${cardStatusClasses} ${
         isSelected ? 'ring-2 ring-brand' : hasBottleneck ? 'ring-1 ring-warn/45' : ''
       } ${

@@ -369,6 +369,7 @@ export function TechnicianGroupCard({
     <div
       ref={draggable ? sortable.setNodeRef : undefined}
       style={draggable ? style : undefined}
+      data-technician-ids={cell.technicians.map((technician) => technician.id).join(' ')}
       className={`group relative rounded-card border border-dashed p-3 ease-out-quart ${
         isAbsent ? 'bg-absent/6' : 'bg-canvas'
       } ${isSelected ? 'ring-2 ring-brand' : !isAbsent && isBottleneck(cellHubsoft.counts) ? 'ring-1 ring-warn/45' : ''} ${
