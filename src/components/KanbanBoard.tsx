@@ -43,6 +43,7 @@ import {
   getCellOpenLoad,
   isUnconfirmedHubsoftCell,
   getOverdueOrderIds,
+  getPendingOverdueOrderIds,
   splitDayOrders,
 } from '@/lib/board';
 import { isSerraDouradaCityName } from '@/lib/support';
@@ -480,7 +481,6 @@ export function KanbanBoard({
       onLeave: visibleTechnicians.filter((technician) => technician.onLeave).length,
       // Resumo do dia: sem as OS que ficaram de dias anteriores (contadas à parte).
       hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).day))),
-      overdue: mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).overdue)).length,
       hasHubsoft: visibleTechnicians.some((technician) => technician.hubsoft),
     };
   }, [visiblePrimaryCells, visibleTechnicians]);
@@ -493,10 +493,12 @@ export function KanbanBoard({
       for (const technician of cell.technicians) {
         const name = technician.displayName ?? technician.name;
         const overdueIds = getOverdueOrderIds(technician);
+        const pendingOverdueIds = getPendingOverdueOrderIds(technician);
         for (const order of technician.hubsoft?.orders ?? []) {
           const overdue = overdueIds.has(order.id);
-          // De dia anterior e já resolvida (reagendada/finalizada): fora do resumo.
-          if (overdue && (order.stage === 'FINALIZADA' || order.stage === 'REAGENDADA')) continue;
+          // De dia anterior e já resolvida (saiu da carga dele, reagendada ou
+          // finalizada): fora do resumo e do aviso.
+          if (overdue && (!pendingOverdueIds.has(order.id) || order.stage === 'FINALIZADA' || order.stage === 'REAGENDADA')) continue;
           const current = byId.get(order.id);
           if (current) {
             if (!current.technicians.includes(name)) current.technicians.push(name);
@@ -1523,7 +1525,11 @@ export function KanbanBoard({
         {stats.hasHubsoft && (
           <>
             <span aria-hidden className="h-4 w-px bg-line-strong" />
-            <HubsoftSummaryBar counts={stats.hubsoft} overdue={stats.overdue} orders={summaryOrders} />
+            <HubsoftSummaryBar
+              counts={stats.hubsoft}
+              overdue={summaryOrders.filter((order) => order.overdue).length}
+              orders={summaryOrders}
+            />
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />

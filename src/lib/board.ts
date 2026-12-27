@@ -384,14 +384,25 @@ export function getOverdueOrderIds(technician: Pick<TechnicianWithCity, 'hubsoft
   );
 }
 
-/** As OS do card que são do dia (sem as atrasadas de dias anteriores) e as atrasadas. */
+/* Das atrasadas, as que ainda estão pendentes com ele (não saíram: nem
+   reagendadas, nem transferidas, nem tiradas da carga). Só elas geram aviso. */
+export function getPendingOverdueOrderIds(technician: Pick<TechnicianWithCity, 'hubsoft'>) {
+  return new Set(
+    (technician.hubsoft?.ledger?.entries ?? [])
+      .filter((entry) => entry.overdue && entry.outcome === 'PENDENTE')
+      .map((entry) => entry.orderId)
+  );
+}
+
+/** As OS do card que são do dia (sem as atrasadas de dias anteriores) e as atrasadas ainda pendentes com ele. */
 export function splitDayOrders(technician: Pick<TechnicianWithCity, 'hubsoft'>) {
   const overdueIds = getOverdueOrderIds(technician);
+  const pendingIds = getPendingOverdueOrderIds(technician);
   const orders = technician.hubsoft?.orders ?? [];
   return {
     day: orders.filter((order) => !overdueIds.has(order.id)),
     overdue: orders.filter(
-      (order) => overdueIds.has(order.id) && order.stage !== 'FINALIZADA' && order.stage !== 'REAGENDADA'
+      (order) => pendingIds.has(order.id) && order.stage !== 'FINALIZADA' && order.stage !== 'REAGENDADA'
     ),
   };
 }
