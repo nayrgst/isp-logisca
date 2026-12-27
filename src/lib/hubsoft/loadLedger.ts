@@ -158,6 +158,43 @@ export async function syncLoadLedger(orders: LedgerOrder[], todayKey: string, no
     );
   }
 
+  // Voltou para ele no mesmo dia (ex.: passada para outro e devolvida): a
+  // entrada já existe, marcada como saída; reabre em vez de criar (criar seria
+  // ignorado pela chave única e ela ficaria como saída, ou como atrasada de
+  // outro dia).
+  if (toCreate.length > 0) {
+    const leftRows = await prisma.hubsoftLoadEntry.findMany({
+      where: {
+        dateKey: { gte: todayKey },
+        leftAt: { not: null },
+        orderId: { in: [...new Set(toCreate.map((row) => row.orderId))] },
+      },
+      select: { id: true, technicianHubsoftId: true, orderId: true, dateKey: true, actedAt: true, positionedAt: true, finishedAt: true },
+    });
+    const leftByKey = new Map(leftRows.map((row) => [keyOf(row.technicianHubsoftId, row.orderId, row.dateKey), row]));
+    for (let index = toCreate.length - 1; index >= 0; index -= 1) {
+      const row = toCreate[index];
+      const left = leftByKey.get(keyOf(row.technicianHubsoftId, row.orderId, row.dateKey));
+      if (!left) continue;
+      toCreate.splice(index, 1);
+      updates.push(
+        prisma.hubsoftLoadEntry.update({
+          where: { id: left.id },
+          data: {
+            leftAt: null,
+            exitKind: null,
+            exitTo: null,
+            lastStage: row.lastStage,
+            actedAt: left.actedAt ?? row.actedAt,
+            positionedAt: left.positionedAt ?? row.positionedAt,
+            finishedAt: left.finishedAt ?? row.finishedAt,
+            ...(row.closureReason ? { closureReason: row.closureReason } : {}),
+          },
+        })
+      );
+    }
+  }
+
   for (let index = 0; index < toCreate.length; index += 1000) {
     await prisma.hubsoftLoadEntry.createMany({ data: toCreate.slice(index, index + 1000), skipDuplicates: true });
   }
