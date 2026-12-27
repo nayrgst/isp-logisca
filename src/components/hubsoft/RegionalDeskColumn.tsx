@@ -5,6 +5,7 @@ import { getRegionalDeskOrders } from '@/app/actions/hubsoftLoad';
 import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
 import { Spinner } from '@/components/ui/Spinner';
 import { useNow } from '@/lib/useNow';
+import { formatDateKeyBR } from '@/lib/schedule';
 import { classifyLoad, type LoadKind } from '@/lib/hubsoft/stages';
 import { DESK_KINDS, type DeskStatus, type RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
 import type { DeskOrderView } from '@/lib/hubsoft/regionalDesk.server';
@@ -14,7 +15,29 @@ interface Props {
   compact?: boolean;
 }
 
-type Pick = { kind: LoadKind | 'ALL'; status: DeskStatus | 'ALL' };
+/** MAIN = Field e Delivery juntas (botão "Ver OS Field/Delivery"). */
+type PickKind = LoadKind | 'ALL' | 'MAIN';
+type Pick = { kind: PickKind; status: DeskStatus | 'ALL' };
+
+const MAIN_KINDS: LoadKind[] = ['FIELD', 'DELIVERY'];
+const matchesKind = (kind: PickKind, type: string | null) =>
+  kind === 'ALL' || (kind === 'MAIN' ? MAIN_KINDS.includes(classifyLoad(type)) : classifyLoad(type) === kind);
+
+/* Situação e data da OS na área técnica, embaixo dela na lista. */
+function deskFooter(order: DeskOrderView) {
+  const day = order.scheduledDay ? formatDateKeyBR(order.scheduledDay).slice(0, 5) : null;
+  const kind = DESK_KINDS.find((item) => item.kind === classifyLoad(order.type));
+  return (
+    <span>
+      {kind && <span className={`font-semibold ${KIND_TONE[kind.kind]}`}>{kind.label}</span>}
+      {' · '}
+      <span className={order.waiting ? 'text-absent' : 'text-warn'}>
+        {order.waiting ? 'Aguardando agendamento' : 'Pendente'}
+      </span>
+      {day && ` · ${order.waiting ? 'última data' : 'agendada para'} ${day}`}
+    </span>
+  );
+}
 
 const KIND_TONE: Record<LoadKind, string> = {
   FIELD: 'text-os-field',
@@ -62,8 +85,10 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
     });
   }
 
-  const sum = (status: DeskStatus | 'ALL', kind: LoadKind | 'ALL' = 'ALL') =>
-    DESK_KINDS.filter((item) => kind === 'ALL' || item.kind === kind).reduce(
+  const sum = (status: DeskStatus | 'ALL', kind: PickKind = 'ALL') =>
+    DESK_KINDS.filter(
+      (item) => kind === 'ALL' || (kind === 'MAIN' ? MAIN_KINDS.includes(item.kind) : item.kind === kind)
+    ).reduce(
       (total, item) =>
         total +
         (status === 'ALL'
@@ -75,11 +100,11 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
   const shown = (orders ?? []).filter(
     (order) =>
       pick &&
-      (pick.kind === 'ALL' || classifyLoad(order.type) === pick.kind) &&
+      matchesKind(pick.kind, order.type) &&
       (pick.status === 'ALL' || (pick.status === 'WAITING') === order.waiting)
   );
 
-  const cell = (kind: LoadKind | 'ALL', status: DeskStatus | 'ALL', tone = 'text-ink') => {
+  const cell = (kind: PickKind, status: DeskStatus | 'ALL', tone = 'text-ink') => {
     const value = sum(status, kind);
     const active = pick?.kind === kind && pick?.status === status;
     return (
@@ -99,7 +124,13 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
   };
 
   const pickLabel = pick
-    ? `${pick.kind === 'ALL' ? 'Todos os tipos' : DESK_KINDS.find((item) => item.kind === pick.kind)?.label} · ${STATUS_LABEL[pick.status]}`
+    ? `${
+        pick.kind === 'ALL'
+          ? 'Todos os tipos'
+          : pick.kind === 'MAIN'
+            ? 'Field e Delivery'
+            : DESK_KINDS.find((item) => item.kind === pick.kind)?.label
+      } · ${STATUS_LABEL[pick.status]}`
     : '';
 
   return (
@@ -154,6 +185,20 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
             </tr>
           </tbody>
         </table>
+        <button
+          type="button"
+          disabled={sum('ALL', 'MAIN') === 0}
+          onClick={() => open({ kind: 'MAIN', status: 'ALL' })}
+          aria-expanded={pick?.kind === 'MAIN'}
+          className={`mt-2 w-full rounded-control border px-2 py-1 text-[11px] font-medium transition-colors enabled:cursor-pointer disabled:text-ink-subtle ${
+            pick?.kind === 'MAIN' && pick.status === 'ALL'
+              ? 'border-brand bg-brand/15 text-ink'
+              : 'border-line-strong text-ink-muted enabled:hover:border-brand enabled:hover:text-ink'
+          }`}
+        >
+          {pick?.kind === 'MAIN' && pick.status === 'ALL' ? 'Ocultar' : 'Ver'} OS Field/Delivery (
+          <span className="tabular">{sum('ALL', 'MAIN')}</span>)
+        </button>
       </div>
 
       {pick && (
@@ -179,7 +224,7 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
           {orders && shown.length === 0 && <p className="text-[11px] text-ink-subtle">Nenhuma OS.</p>}
           <ul className="space-y-1">
             {shown.map((order) => (
-              <HubsoftOrderRow key={order.id} order={order} now={now} />
+              <HubsoftOrderRow key={order.id} order={order} now={now} footer={deskFooter(order)} />
             ))}
           </ul>
         </div>
