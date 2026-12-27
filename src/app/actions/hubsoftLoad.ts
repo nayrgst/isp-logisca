@@ -91,11 +91,12 @@ export async function restoreBoardFromHubsoft(regionals: string[]) {
 }
 
 /* OS que estão agora com a área técnica da regional (coluna "Área técnica"). */
-export async function getRegionalDeskOrders(regional: string) {
+export async function getRegionalDeskOrders(regional: string, selectedDate: string) {
   const session = await getServerSession(authOptions);
   const user = requireSessionUser(session);
   if (!isValidRegionalCode(regional)) throw new Error('Regional inválida');
   const scope = getRegionalScope(user);
   if (scope !== 'ALL' && !scope.includes(regional)) throw new Error('Regional fora do seu acesso');
-  return loadRegionalDeskOrders(regional);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) throw new Error('Data inválida');
+  return loadRegionalDeskOrders(regional, selectedDate);
 }

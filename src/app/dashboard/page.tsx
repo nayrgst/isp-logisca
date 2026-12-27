@@ -231,7 +231,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     };
   });
 
-  const regionalDesks = await loadRegionalDesks(technicians);
+  const regionalDesks = await loadRegionalDesks(technicians, selectedDate);
 
   const boardCities: CityWithTechnicians[] = accessibleRegionals.flatMap((regional) => {
     const regionalCities = cities

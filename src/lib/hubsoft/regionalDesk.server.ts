@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { isRegionalDesk } from '@/lib/hubsoft/report';
-import { summarizeDesk, type RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
+import { summarizeClosed, summarizeDesk, type RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
 import { ORDER_SELECT, toOrderView } from '@/lib/hubsoft/view.server';
 import { sortOrders, type HubsoftOrderView } from '@/lib/hubsoft/stages';
 
@@ -27,38 +27,82 @@ async function openDeskOrders<T extends object>(hubsoftIds: number[], select: T)
   });
 }
 
-export async function loadRegionalDesks(technicians: DeskTechnician[]): Promise<RegionalDeskSummary[]> {
+/* OS encerradas no dia que estavam com a área técnica (o Hubsoft guarda o
+   técnico da OS finalizada; sem ele, o último que esteve com ela). */
+async function closedDeskOrders<T extends object>(hubsoftIds: number[], date: string, select: T) {
+  if (hubsoftIds.length === 0) return [];
+  return prisma.hubsoftOrder.findMany({
+    where: {
+      status: 'finalizado',
+      finishedDateKey: date,
+      OR: [
+        { technicianHubsoftIds: { hasSome: hubsoftIds } },
+        { assignedHubsoftIds: { hasSome: hubsoftIds } },
+        { lastTechnicianIds: { hasSome: hubsoftIds } },
+      ],
+    },
+    select: { ...select, id: true, technicianHubsoftIds: true, assignedHubsoftIds: true, lastTechnicianIds: true },
+    orderBy: { finishedAt: 'desc' },
+  });
+}
+
+const holds = (
+  order: { technicianHubsoftIds: number[]; assignedHubsoftIds: number[]; lastTechnicianIds: number[] },
+  hubsoftId: number
+) =>
+  order.technicianHubsoftIds.includes(hubsoftId) ||
+  order.assignedHubsoftIds.includes(hubsoftId) ||
+  order.lastTechnicianIds.includes(hubsoftId);
+
+export async function loadRegionalDesks(
+  technicians: DeskTechnician[],
+  selectedDate: string
+): Promise<RegionalDeskSummary[]> {
   const desks = technicians.filter(
     (technician): technician is DeskTechnician & { hubsoftId: number } =>
       technician.hubsoftId !== null && isRegionalDesk(technician.name)
   );
   if (desks.length === 0) return [];
-  const orders = await openDeskOrders(
-    desks.map((desk) => desk.hubsoftId),
-    { typeDescription: true, status: true }
-  );
+  const ids = desks.map((desk) => desk.hubsoftId);
+  const [orders, closed] = await Promise.all([
+    openDeskOrders(ids, { typeDescription: true, status: true }),
+    closedDeskOrders(ids, selectedDate, { closureReason: true }),
+  ]);
   return desks.map((desk) =>
     summarizeDesk(
       desk.regional,
       desk.name,
-      orders.filter((order) => order.technicianHubsoftIds.includes(desk.hubsoftId))
+      orders.filter((order) => order.technicianHubsoftIds.includes(desk.hubsoftId)),
+      summarizeClosed(
+        selectedDate,
+        closed.filter((order) => holds(order, desk.hubsoftId))
+      )
     )
   );
 }
 
-export type DeskOrderView = HubsoftOrderView & { waiting: boolean };
+export type DeskOrderView = HubsoftOrderView & { waiting: boolean; closed: boolean };
 
-export async function loadRegionalDeskOrders(regional: string): Promise<DeskOrderView[]> {
+export async function loadRegionalDeskOrders(regional: string, selectedDate: string): Promise<DeskOrderView[]> {
   const desks = (
     await prisma.technician.findMany({
       where: { regional, hubsoftId: { not: null } },
       select: { name: true, regional: true, hubsoftId: true },
     })
   ).filter((technician) => isRegionalDesk(technician.name));
-  const orders = await openDeskOrders(
-    desks.map((desk) => desk.hubsoftId as number),
-    { ...ORDER_SELECT, status: true }
-  );
-  const views = orders.map((order) => ({ ...toOrderView(order), waiting: order.status === 'aguardando_agendamento' }));
-  return sortOrders(views);
+  const ids = desks.map((desk) => desk.hubsoftId as number);
+  const [orders, closed] = await Promise.all([
+    openDeskOrders(ids, { ...ORDER_SELECT, status: true }),
+    closedDeskOrders(ids, selectedDate, ORDER_SELECT),
+  ]);
+  const views = orders.map((order) => ({
+    ...toOrderView(order),
+    waiting: order.status === 'aguardando_agendamento',
+    closed: false,
+  }));
+  // Encerradas: mais recentes primeiro (já vêm assim do banco).
+  return [
+    ...sortOrders(views),
+    ...closed.map((order) => ({ ...toOrderView(order), waiting: false, closed: true })),
+  ];
 }

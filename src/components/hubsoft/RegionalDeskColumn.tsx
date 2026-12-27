@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useNow } from '@/lib/useNow';
 import { formatDateKeyBR } from '@/lib/schedule';
 import { classifyLoad, type LoadKind } from '@/lib/hubsoft/stages';
-import { DESK_KINDS, type DeskStatus, type RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
+import { DESK_KINDS, NO_REASON, type DeskStatus, type RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
 import type { DeskOrderView } from '@/lib/hubsoft/regionalDesk.server';
 
 interface Props {
@@ -15,16 +15,35 @@ interface Props {
   compact?: boolean;
 }
 
-/** MAIN = Field e Delivery juntas (botão "Ver OS Field/Delivery"). */
-type PickKind = LoadKind | 'ALL' | 'MAIN';
-type Pick = { kind: PickKind; status: DeskStatus | 'ALL' };
+/** MAIN = Field e Delivery juntas (botão "Ver OS Field/Delivery"). CLOSED = encerradas no dia. */
+type PickKind = LoadKind | 'ALL' | 'MAIN' | 'CLOSED';
+/** reason: só para CLOSED (null = todos os motivos). */
+type Pick = { kind: PickKind; status: DeskStatus | 'ALL'; reason?: string | null };
 
 const MAIN_KINDS: LoadKind[] = ['FIELD', 'DELIVERY'];
 const matchesKind = (kind: PickKind, type: string | null) =>
   kind === 'ALL' || (kind === 'MAIN' ? MAIN_KINDS.includes(classifyLoad(type)) : classifyLoad(type) === kind);
 
+const timeBR = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' })
+    : null;
+
 /* Situação e data da OS na área técnica, embaixo dela na lista. */
 function deskFooter(order: DeskOrderView) {
+  if (order.closed) {
+    const kind = DESK_KINDS.find((item) => item.kind === classifyLoad(order.type));
+    const at = timeBR(order.finishedAt);
+    return (
+      <span>
+        {kind && <span className={`font-semibold ${KIND_TONE[kind.kind]}`}>{kind.label}</span>}
+        {' · '}
+        <span className="text-ink-muted">Encerrada{at && ` às ${at}`}</span>
+        {' · '}
+        <span className="font-medium text-ink">{order.closureReason?.trim() || NO_REASON}</span>
+      </span>
+    );
+  }
   const day = order.scheduledDay ? formatDateKeyBR(order.scheduledDay).slice(0, 5) : null;
   const kind = DESK_KINDS.find((item) => item.kind === classifyLoad(order.type));
   return (
@@ -65,11 +84,11 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
   const now = useNow();
 
   // Os números mudaram (sincronização): a lista carregada ficou velha.
-  const version = JSON.stringify(desk.byKind);
+  const version = JSON.stringify([desk.byKind, desk.closed]);
   const orders = loaded?.version === version ? loaded.orders : null;
 
   function open(next: Pick) {
-    if (pick && pick.kind === next.kind && pick.status === next.status) {
+    if (pick && pick.kind === next.kind && pick.status === next.status && (pick.reason ?? null) === (next.reason ?? null)) {
       setPick(null);
       return;
     }
@@ -78,7 +97,7 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
     setError(null);
     startLoading(async () => {
       try {
-        setLoaded({ version, orders: await getRegionalDeskOrders(desk.regional) });
+        setLoaded({ version, orders: await getRegionalDeskOrders(desk.regional, desk.closed.date) });
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Não foi possível carregar as OS.');
       }
@@ -97,12 +116,18 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
       0
     );
 
-  const shown = (orders ?? []).filter(
-    (order) =>
-      pick &&
+  const shown = (orders ?? []).filter((order) => {
+    if (!pick) return false;
+    if (pick.kind === 'CLOSED') {
+      return order.closed && (!pick.reason || (order.closureReason?.trim() || NO_REASON) === pick.reason);
+    }
+    return (
+      !order.closed &&
       matchesKind(pick.kind, order.type) &&
       (pick.status === 'ALL' || (pick.status === 'WAITING') === order.waiting)
-  );
+    );
+  });
+  const closedDay = formatDateKeyBR(desk.closed.date).slice(0, 5);
 
   const cell = (kind: PickKind, status: DeskStatus | 'ALL', tone = 'text-ink') => {
     const value = sum(status, kind);
@@ -123,7 +148,9 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
     );
   };
 
-  const pickLabel = pick
+  const pickLabel = pick?.kind === 'CLOSED'
+    ? `Encerradas em ${closedDay}${pick.reason ? ` · ${pick.reason}` : ''}`
+    : pick
     ? `${
         pick.kind === 'ALL'
           ? 'Todos os tipos'
@@ -199,6 +226,50 @@ export function RegionalDeskColumn({ desk, compact = false }: Props) {
           {pick?.kind === 'MAIN' && pick.status === 'ALL' ? 'Ocultar' : 'Ver'} OS Field/Delivery (
           <span className="tabular">{sum('ALL', 'MAIN')}</span>)
         </button>
+
+        <div className="mt-3 border-t border-line pt-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+              Encerradas em {closedDay}
+            </p>
+            <button
+              type="button"
+              disabled={desk.closed.total === 0}
+              onClick={() => open({ kind: 'CLOSED', status: 'ALL', reason: null })}
+              className={`tabular rounded-control px-1 text-[11px] font-semibold transition-colors enabled:cursor-pointer enabled:hover:bg-surface-hover disabled:font-normal disabled:text-ink-subtle ${
+                pick?.kind === 'CLOSED' && !pick.reason ? 'bg-brand/20 ring-1 ring-brand' : ''
+              }`}
+              title="Ver todas as OS encerradas na carga da área técnica"
+            >
+              {desk.closed.total}
+            </button>
+          </div>
+          {desk.closed.total === 0 ? (
+            <p className="mt-0.5 text-[10px] text-ink-subtle">Nenhuma OS encerrada na carga da regional.</p>
+          ) : (
+            <ul className="mt-1 space-y-0.5">
+              {desk.closed.byReason.map(({ reason, count }) => {
+                const active = pick?.kind === 'CLOSED' && pick.reason === reason;
+                return (
+                  <li key={reason}>
+                    <button
+                      type="button"
+                      onClick={() => open({ kind: 'CLOSED', status: 'ALL', reason })}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-1 text-left text-[11px] transition-colors hover:bg-surface-hover ${
+                        active ? 'bg-brand/20 ring-1 ring-brand' : ''
+                      }`}
+                    >
+                      <span className="truncate text-ink-muted" title={reason}>
+                        {reason}
+                      </span>
+                      <span className="tabular shrink-0 font-semibold text-ink">{count}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
 
       {pick && (
