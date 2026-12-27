@@ -80,7 +80,9 @@ function closureResult(reason: string | null): ReportResult | null {
 
 function resultOf(entry: LedgerEntryView, technicianActing: boolean): ReportResult {
   if (entry.outcome === 'REAGENDADA' || entry.outcome === 'POSICIONADA') return 'REAGENDAMENTO';
-  if (entry.outcome === 'PENDENTE') return technicianActing ? 'EM_ABERTO' : 'ERRO_OPERACIONAL';
+  // Tirada da carga no ISP: continua sem execução, como se estivesse pendente.
+  if (entry.outcome === 'PENDENTE' || entry.outcome === 'TIRADA')
+    return technicianActing ? 'EM_ABERTO' : 'ERRO_OPERACIONAL';
   // Finalizada (por ele, pela regional ou por outro): vale o motivo do encerramento.
   return closureResult(entry.closureReason) ?? 'EXECUTADA';
 }
@@ -126,7 +128,7 @@ export function buildDayReport(technicians: ReportTechnician[], regionals: strin
         result: resultOf(entry, acting),
         technician: technician.name,
         regional: technician.regional,
-        transferred: entry.outcome === 'TRANSFERIDA',
+        transferred: entry.outcome === 'TRANSFERIDA' || entry.outcome === 'TIRADA',
       };
       const current = byOrder.get(entry.orderId);
       if (!current || (current.transferred && !order.transferred)) byOrder.set(entry.orderId, order);

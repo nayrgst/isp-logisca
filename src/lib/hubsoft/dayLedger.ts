@@ -35,6 +35,7 @@ export type LedgerOutcome =
   | 'REAGENDADA'
   | 'FINALIZADA_OUTRO'
   | 'REMOVIDA'
+  | 'TIRADA' // tirada da carga no ISP pelo supervisor/admin
   | 'PENDENTE';
 
 export type DayStatus =
@@ -160,6 +161,7 @@ export const OUTCOME_LABELS: Record<LedgerOutcome, string> = {
   REAGENDADA: 'Reagendada',
   FINALIZADA_OUTRO: 'Finalizada por outro',
   REMOVIDA: 'Saiu do Hubsoft',
+  TIRADA: 'Tirada da carga',
   PENDENTE: 'Pendente',
 };
 

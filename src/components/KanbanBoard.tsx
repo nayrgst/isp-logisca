@@ -1,7 +1,7 @@
 'use client';
 
 import { isInfraCityName } from '@/lib/infra';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useTransition } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, useTransition } from 'react';
 import {
   closestCenter,
   DndContext,
@@ -70,6 +70,9 @@ import {
 import { ProfileFilterChips } from '@/components/hubsoft/ProfileFilterChips';
 import { HubsoftSummaryBar, type SummaryOrder } from '@/components/hubsoft/HubsoftSummaryBar';
 import { AbsentLoadAlert, type AbsentLoadTechnician } from '@/components/hubsoft/AbsentLoadAlert';
+import { RegionalDeskColumn } from '@/components/hubsoft/RegionalDeskColumn';
+import { isRegionalDesk } from '@/lib/hubsoft/report';
+import type { RegionalDeskSummary } from '@/lib/hubsoft/regionalDesk';
 import {
   UnassignedOrdersPanel,
   type UnassignedOrder,
@@ -106,6 +109,8 @@ interface Props {
   unassignedOrders?: UnassignedOrder[];
   /** Supervisor/admin: todas as cidades, para trocar o técnico de regional. */
   transferCities?: TransferCity[];
+  /** Carga atual da área técnica de cada regional (coluna própria). */
+  regionalDesks?: RegionalDeskSummary[];
 }
 
 const STATUS_VALUES = new Set(STATUS_FILTER_OPTIONS.map((option) => option.value));
@@ -132,6 +137,7 @@ export function KanbanBoard({
   dailySchedule,
   unassignedOrders = [],
   transferCities = [],
+  regionalDesks = [],
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -325,6 +331,11 @@ export function KanbanBoard({
     [cityEntries]
   );
 
+  const deskByRegional = useMemo(
+    () => new Map(regionalDesks.map((desk) => [desk.regional, desk] as const)),
+    [regionalDesks]
+  );
+
   const visibleCityEntries = useMemo(() => {
     const entries = cityEntries
       .filter(({ city }) => isSupervisor || isRegionalShown(city.regional))
@@ -332,7 +343,12 @@ export function KanbanBoard({
         // Busca pelo nome da cidade: mostra a cidade inteira (os outros filtros valem).
         const cityFilters =
           !city.isVirtual && doesCityMatchSearch(city.name, filters.search) ? { ...filters, search: '' } : filters;
-        const visibleCells = cells.filter((cell) => doesCellMatchFilters(cell, cityFilters));
+        // A área técnica da regional não é técnico: tem a coluna própria.
+        const visibleCells = cells.filter(
+          (cell) =>
+            !cell.technicians.some((technician) => isRegionalDesk(technician.name)) &&
+            doesCellMatchFilters(cell, cityFilters)
+        );
         const supportTechnicians = activeTechnicians.filter(
           (technician) =>
             technician.supportCityId === city.id &&
@@ -821,7 +837,8 @@ export function KanbanBoard({
       for (const technician of city.technicians) {
         const ledger = technician.hubsoft?.ledger;
         // Infra não entra (nem técnico de infra, nem OS de infra).
-        if (!ledger?.alert || technician.hasInfra || isInfraCityName(cityName)) continue;
+        if (!ledger?.alert || technician.hasInfra || isInfraCityName(cityName) || isRegionalDesk(technician.name))
+          continue;
         const openEntries = ledger.entries.filter((entry) => entry.outcome === 'PENDENTE' && !entry.enteredWaiting);
         const isUnconfirmed = ledger.status === 'SEM_CONFIRMACAO';
         if (!isUnconfirmed && !(ledger.status === 'AUSENTE' && openEntries.length > 0)) continue;
@@ -1555,8 +1572,11 @@ export function KanbanBoard({
                         próxima regional. */}
                     <div className="flex items-start gap-4 overflow-x-auto pb-2">
                       {entries.map(({ city, cells, idleCells, supportTechnicians, supportCity }) => (
+                        <Fragment key={city.id}>
+                          {city.isVirtual && deskByRegional.has(city.regional) && (
+                            <RegionalDeskColumn desk={deskByRegional.get(city.regional)!} compact />
+                          )}
                         <CityColumn
-                          key={city.id}
                           city={city}
                           cells={cells}
                           idleCells={idleCells}
@@ -1568,6 +1588,7 @@ export function KanbanBoard({
                           readOnly={isScheduleReadOnly}
                           compact
                         />
+                        </Fragment>
                       ))}
                     </div>
                   </section>
@@ -1576,8 +1597,11 @@ export function KanbanBoard({
             ) : (
               <div className="flex h-full gap-4 p-6">
                 {visibleCityEntries.map(({ city, cells, idleCells, supportTechnicians, supportCity }) => (
+                  <Fragment key={city.id}>
+                    {city.isVirtual && deskByRegional.has(city.regional) && (
+                      <RegionalDeskColumn desk={deskByRegional.get(city.regional)!} />
+                    )}
                   <CityColumn
-                    key={city.id}
                     city={city}
                     cells={cells}
                     idleCells={idleCells}
@@ -1588,6 +1612,7 @@ export function KanbanBoard({
                     scheduleDate={dailySchedule?.enabled ? dailySchedule.selectedDate : null}
                     readOnly={isScheduleReadOnly}
                   />
+                  </Fragment>
                 ))}
               </div>
             )}

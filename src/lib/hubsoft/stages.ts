@@ -301,7 +301,7 @@ const STAGE_ORDER: Record<HubsoftStageKey, number> = {
   FINALIZADA: 4,
 };
 
-export function sortOrders(orders: HubsoftOrderView[]) {
+export function sortOrders<T extends HubsoftOrderView>(orders: T[]): T[] {
   return [...orders].sort(
     (a, b) =>
       STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] ||

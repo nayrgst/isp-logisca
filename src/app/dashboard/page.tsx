@@ -20,6 +20,7 @@ import {
 } from '@/lib/hubsoft/view.server';
 import { loadDayLedger } from '@/lib/hubsoft/dayLedger.server';
 import { resolveDayStatus, toEntryView } from '@/lib/hubsoft/dayLedger';
+import { loadRegionalDesks } from '@/lib/hubsoft/regionalDesk.server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -70,7 +71,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       : Promise.resolve([]),
     loadHubsoftOrdersForDate(selectedDate, todayDate, scope),
     prisma.hubsoftLoadRemoval.findMany({
-      select: { orderId: true, technicianHubsoftId: true, removedByName: true },
+      select: { orderId: true, technicianHubsoftId: true, removedByName: true, createdAt: true },
     }),
   ]);
 
@@ -131,10 +132,27 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     cities.filter((city) => isInfraCityName(city.name)).map((city) => [city.regional, city.id] as const)
   );
 
+  // OS tiradas da carga no ISP: no registro do dia saem como "Tirada da carga"
+  // (não ficam pendentes com ele nem mantêm o alerta de ausente).
+  const removalByKey = new Map(
+    loadRemovals.map((removal) => [`${removal.orderId}|${removal.technicianHubsoftId}`, removal] as const)
+  );
+
   // Carga do dia de cada técnico pelo registro do ISP (ver lib/hubsoft/dayLedger).
   const buildLedger = (hubsoftId: number, onLeave: boolean, pinnedInCity: boolean) => {
     const rows = dayLedger.rowsByTechnician.get(hubsoftId) ?? [];
-    const entries = rows.map((row) => toEntryView(row, selectedDate, now, transferNames));
+    const entries = rows.map((row) => {
+      const entry = toEntryView(row, selectedDate, now, transferNames);
+      const removal = entry.outcome === 'PENDENTE' ? removalByKey.get(`${entry.orderId}|${hubsoftId}`) : undefined;
+      return removal
+        ? {
+            ...entry,
+            outcome: 'TIRADA' as const,
+            outcomeAt: removal.createdAt.toISOString(),
+            exitLabel: `por ${removal.removedByName}`,
+          }
+        : entry;
+    });
     const { status, alert } = resolveDayStatus({
       selectedDate,
       todayDate,
@@ -213,6 +231,8 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     };
   });
 
+  const regionalDesks = await loadRegionalDesks(technicians);
+
   const boardCities: CityWithTechnicians[] = accessibleRegionals.flatMap((regional) => {
     const regionalCities = cities
       .filter((city) => city.regional === regional)
@@ -262,6 +282,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           dailySchedule={dailySchedule}
           unassignedOrders={unassignedOrders}
           transferCities={transferCities}
+          regionalDesks={regionalDesks}
         />
       </main>
       <Footer compact />

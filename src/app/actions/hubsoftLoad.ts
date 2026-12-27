@@ -8,6 +8,7 @@ import { getRegionalScope, regionalWhere } from '@/lib/access';
 import { requireSessionUser, requireSupervisor } from '@/lib/session';
 import { isValidRegionalCode } from '@/lib/regional';
 import { isHubsoftFileAvailable, resetToHubsoft } from '@/lib/hubsoftSync';
+import { loadRegionalDeskOrders } from '@/lib/hubsoft/regionalDesk.server';
 
 /* Tirar uma OS do Hubsoft da carga de um técnico (ou dos dois de uma dupla) e
    devolver. Só supervisor (na regional dele) e admin. A marca fica no banco:
@@ -87,4 +88,14 @@ export async function restoreBoardFromHubsoft(regionals: string[]) {
     relocated: result.technicians?.relocated ?? 0,
     totalOs: result.totalOs ?? 0,
   };
+}
+
+/* OS que estão agora com a área técnica da regional (coluna "Área técnica"). */
+export async function getRegionalDeskOrders(regional: string) {
+  const session = await getServerSession(authOptions);
+  const user = requireSessionUser(session);
+  if (!isValidRegionalCode(regional)) throw new Error('Regional inválida');
+  const scope = getRegionalScope(user);
+  if (scope !== 'ALL' && !scope.includes(regional)) throw new Error('Regional fora do seu acesso');
+  return loadRegionalDeskOrders(regional);
 }

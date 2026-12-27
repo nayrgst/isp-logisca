@@ -17,7 +17,7 @@ export type OrderRow = Pick<
   | 'scheduledDateKey'
 >;
 
-const ORDER_SELECT = {
+export const ORDER_SELECT = {
   id: true, number: true, stage: true, typeDescription: true, clientCode: true, clientName: true,
   address: true, cityName: true, uf: true, reference: true, shift: true, scheduledAt: true,
   startedAt: true, finishedAt: true, closureReason: true, latitude: true, longitude: true,

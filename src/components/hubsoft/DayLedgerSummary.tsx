@@ -32,7 +32,7 @@ function orderFromEntry(entry: LedgerEntryView, live: HubsoftOrderView | undefin
   const stage: HubsoftStageKey =
     entry.outcome === 'REAGENDADA' || entry.outcome === 'POSICIONADA'
       ? 'REAGENDADA'
-      : entry.outcome === 'PENDENTE' || entry.outcome === 'TRANSFERIDA' || entry.outcome === 'REMOVIDA'
+      : entry.outcome === 'PENDENTE' || entry.outcome === 'TRANSFERIDA' || entry.outcome === 'REMOVIDA' || entry.outcome === 'TIRADA'
         ? ACTIVE_STAGES.has(entry.stage)
           ? (entry.stage as HubsoftStageKey)
           : 'NAO_EXECUTADA'
@@ -73,6 +73,7 @@ const OUTCOME_TONE: Record<string, string> = {
   REAGENDADA: 'text-absent',
   FINALIZADA_OUTRO: 'text-ink-muted',
   REMOVIDA: 'text-ink-subtle',
+  TIRADA: 'text-ink-muted',
   PENDENTE: 'text-warn',
 };
 
