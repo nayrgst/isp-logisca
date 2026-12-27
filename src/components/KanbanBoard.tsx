@@ -1510,7 +1510,11 @@ export function KanbanBoard({
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />
-        <AbsentLoadAlert technicians={ledgerAlerts.technicians} othersCount={ledgerAlerts.othersCount} />
+        <AbsentLoadAlert
+          technicians={ledgerAlerts.technicians}
+          othersCount={ledgerAlerts.othersCount}
+          dayKey={dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR()}
+        />
         <div className="ml-auto">
           {isChangingDate ? (
             <span className="flex animate-fade-in items-center gap-1.5 text-xs text-brand-strong">

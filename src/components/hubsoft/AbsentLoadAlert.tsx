@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
 import { useNow } from '@/lib/useNow';
+import { formatDateKeyBR } from '@/lib/schedule';
 import type { LedgerEntryView } from '@/lib/hubsoft/dayLedger';
 import type { HubsoftOrderView } from '@/lib/hubsoft/stages';
 
@@ -22,11 +23,23 @@ export interface AbsentLoadTechnician {
 
 interface Props {
   technicians: AbsentLoadTechnician[];
+  /** Dia do quadro (YYYY-MM-DD): OS agendada antes dele ficou de data retroativa. */
+  dayKey: string;
   /** Sem confirmação/ausentes só com retirada, lib. porta ou corretiva (não listados). */
   othersCount: number;
 }
 
 const STATUS_LABEL = { SEM_CONFIRMACAO: 'Sem confirmação', AUSENTE: 'Ausente' } as const;
+
+/* Dia em que a OS está agendada no Hubsoft (YYYY-MM-DD), se a OS ainda está no card. */
+function orderDay(order: HubsoftOrderView | null) {
+  if (!order) return null;
+  if (order.scheduledDay) return order.scheduledDay;
+  if (!order.scheduledAt) return null;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(order.scheduledAt));
+}
+
+const shortDate = (dayKey: string) => formatDateKeyBR(dayKey).slice(0, 5);
 
 /* Rola até o card do técnico e o destaca por alguns segundos. */
 function goToCard(id: string) {
@@ -40,7 +53,7 @@ function goToCard(id: string) {
 
 /* Aviso do topo: técnicos sem confirmação ou ausentes que ainda têm OS Field
    ou Delivery na carga. Clicar abre a lista com as OS e o botão para ir ao card. */
-export function AbsentLoadAlert({ technicians, othersCount }: Props) {
+export function AbsentLoadAlert({ technicians, othersCount, dayKey }: Props) {
   const [open, setOpen] = useState(false);
   const [missing, setMissing] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -69,6 +82,14 @@ export function AbsentLoadAlert({ technicians, othersCount }: Props) {
   const absent = technicians.length - unconfirmed;
   const field = technicians.reduce((sum, technician) => sum + technician.field, 0);
   const delivery = technicians.reduce((sum, technician) => sum + technician.delivery, 0);
+  const isLate = (order: HubsoftOrderView | null) => {
+    const day = orderDay(order);
+    return day !== null && day < dayKey;
+  };
+  const lateCount = technicians.reduce(
+    (sum, technician) => sum + technician.orders.filter(({ order }) => isLate(order)).length,
+    0
+  );
 
   return (
     <div ref={ref} className="relative">
@@ -84,13 +105,25 @@ export function AbsentLoadAlert({ technicians, othersCount }: Props) {
         ⚠ {unconfirmed > 0 && `${unconfirmed} sem confirmação`}
         {unconfirmed > 0 && absent > 0 && ' · '}
         {absent > 0 && `${absent} ausentes`} com{' '}
-        <span className="tabular font-semibold">{field + delivery}</span> OS Field/Delivery ▾
+        <span className="tabular font-semibold">{field + delivery}</span> OS Field/Delivery
+        {lateCount > 0 && (
+          <>
+            {' '}
+            (<span className="tabular font-semibold">{lateCount}</span> de dias anteriores)
+          </>
+        )}{' '}
+        ▾
       </button>
       {open && (
         <div className="absolute left-0 top-full z-40 mt-2 max-h-[75vh] w-[30rem] animate-pop overflow-y-auto rounded-panel border border-line-strong bg-overlay p-3 shadow-popover">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
             Técnicos com Field/Delivery na carga{' '}
             <span className="tabular text-ink-subtle">({technicians.length})</span>
+          </p>
+          <p className="mb-2 text-[10px] text-ink-subtle">
+            Quadro do dia {shortDate(dayKey)}. OS marcada como <span className="font-semibold text-danger">atrasada</span>{' '}
+            está agendada para um dia anterior e continua pendente com o técnico no Hubsoft: reagende, transfira ou
+            tire da carga para não ficar na data retroativa.
           </p>
           <ul className="space-y-3">
             {technicians.map((technician) => (
@@ -134,13 +167,40 @@ export function AbsentLoadAlert({ technicians, othersCount }: Props) {
                     </span>
                   )}
                 </p>
+                {(() => {
+                  const late = technician.orders.filter(({ order }) => isLate(order));
+                  if (late.length === 0) return null;
+                  const days = Array.from(new Set(late.map(({ order }) => orderDay(order) as string))).sort();
+                  return (
+                    <p className="mt-1 rounded-control border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-danger">
+                      {late.length === technician.orders.length
+                        ? `Nada agendado para ${shortDate(dayKey)}: `
+                        : `${late.length} de ${technician.orders.length} `}
+                      {late.length === technician.orders.length ? 'todas' : ''} ficaram de{' '}
+                      {days.map(shortDate).join(', ')}
+                    </p>
+                  );
+                })()}
                 {missing === technician.id && (
                   <p className="mt-1 text-[10px] text-warn">Card fora da tela: confira a regional ou os filtros.</p>
                 )}
                 <ul className="mt-1.5 space-y-1">
                   {technician.orders.map(({ entry, order }) =>
                     order ? (
-                      <HubsoftOrderRow key={entry.orderId} order={order} now={now} />
+                      <HubsoftOrderRow
+                        key={entry.orderId}
+                        order={order}
+                        now={now}
+                        footer={(() => {
+                          const day = orderDay(order);
+                          if (!day) return null;
+                          return day < dayKey ? (
+                            <span className="font-semibold text-danger">Atrasada · agendada para {shortDate(day)}</span>
+                          ) : (
+                            <span>Agendada para {day === dayKey ? `hoje (${shortDate(day)})` : shortDate(day)}</span>
+                          );
+                        })()}
+                      />
                     ) : (
                       <li
                         key={entry.orderId}
