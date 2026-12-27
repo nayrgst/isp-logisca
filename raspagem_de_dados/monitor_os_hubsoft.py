@@ -1338,7 +1338,7 @@ def houve_alteracao_relevante(plano_antigo, plano_novo):
     return False
 
 
-def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
+def sincronizar_e_limpar_base(novas_os_brutas, agora=None, inicio_consulta=None):
     if agora is None:
         agora = datetime.now()
     agora_str = agora.strftime("%Y-%m-%d %H:%M:%S")
@@ -1360,6 +1360,7 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
         "excluidas_pos_2_dias": 0,
         "excluidas_status_ignorado": 0,
         "excluidas_sem_verificacao": 0,
+        "excluidas_fora_da_consulta": 0,
         "finalizadas_mantidas": 0,
         "total_final": 0,
         "por_status": {},
@@ -1449,6 +1450,7 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
     chaves_para_excluir = []
     chaves_status_proibido = []
     chaves_sem_verificacao = []
+    chaves_fora_da_consulta = []
 
     for chave, registro in banco.items():
         plano = registro["plano"]
@@ -1465,6 +1467,23 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
         if dt_verif is not None and (agora - dt_verif) > limite_sem_verificacao:
             chaves_sem_verificacao.append(chave)
             continue
+
+        # Coleta completa (inicio_consulta informado) e a OS aberta não voltou,
+        # mesmo com a data que tinha ainda dentro do período consultado: foi
+        # mexida no Hubsoft (ex.: reagendada para depois de DIAS_DEPOIS,
+        # cancelada, mudou de status). A cópia antiga não vale mais: sai já,
+        # senão o ISP a mostra na data velha por até 48h. As que só ficaram
+        # antes do início do período (o período anda à meia-noite) seguem a
+        # regra das 48h.
+        if (
+            inicio_consulta is not None
+            and not eh_status_finalizado(st_reg)
+            and plano.get("_controle_ultima_verificacao") != agora_str
+        ):
+            dt_prog = parse_data_flexivel(plano.get("data_inicio_programado"), "")
+            if dt_prog is not None and dt_prog.date() >= inicio_consulta:
+                chaves_fora_da_consulta.append(chave)
+                continue
 
         if eh_status_finalizado(st_reg):
             dt_fim = obter_dt_finalizacao(plano, agora)
@@ -1491,6 +1510,10 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None):
     for chave in chaves_sem_verificacao:
         del banco[chave]
         stats["excluidas_sem_verificacao"] += 1
+
+    for chave in chaves_fora_da_consulta:
+        del banco[chave]
+        stats["excluidas_fora_da_consulta"] += 1
 
     for c_ctrl in (
         "_controle_primeira_coleta",
@@ -1543,6 +1566,7 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
     print("=" * 95)
 
     capturas_os = []
+    total_esperado = None
     registros_ciclo = []
     ids_ciclo = set()
 
@@ -1820,7 +1844,11 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
             context.close()
 
     print("4/4 - Analisando e atualizando o arquivo JSON...")
-    banco_atualizado, colunas_ordenadas, stats = sincronizar_e_limpar_base(registros_ciclo, agora=datetime.now())
+    # Só com a coleta completa as abertas que não voltaram saem na hora.
+    coleta_completa = bool(total_esperado) and len(registros_ciclo) >= total_esperado
+    banco_atualizado, colunas_ordenadas, stats = sincronizar_e_limpar_base(
+        registros_ciclo, agora=datetime.now(), inicio_consulta=dt_hoje if coleta_completa else None
+    )
     salvar_arquivo_json(banco_atualizado)
 
     resumo_status_str = " | ".join(f"{k}: {v}" for k, v in sorted(stats["por_status"].items()))
@@ -1834,6 +1862,7 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
         f"  • Finalizadas mantidas (até {DIAS_RETENCAO_FINALIZADAS} dias): {stats['finalizadas_mantidas']} O.S.\n"
         f"  • Finalizadas excluídas (após {DIAS_RETENCAO_FINALIZADAS} dias): {stats['excluidas_pos_2_dias'] + stats['ignoradas_ja_expiradas']} O.S.\n"
         f"  • Sem aparecer na API há +48h:      {stats['excluidas_sem_verificacao']} O.S. (removidas)\n"
+        f"  • Abertas fora da consulta (completa): {stats['excluidas_fora_da_consulta']} O.S. (removidas)\n"
         f"  • Contagem por Status na base:      {resumo_status_str or 'vazio'}\n"
         f"  • TOTAL ATUAL NO JSON:              {stats['total_final']} O.S."
     )
