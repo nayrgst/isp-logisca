@@ -162,6 +162,13 @@ export function classifyLoad(type: string | null | undefined): LoadKind {
   return 'FIELD';
 }
 
+/** Field ou Delivery (sem infra): as únicas que geram aviso de OS atrasada. */
+export function isFieldOrDelivery(type: string | null | undefined) {
+  if (/\bINFRA\b/i.test(type ?? '')) return false;
+  const kind = classifyLoad(type);
+  return kind === 'FIELD' || kind === 'DELIVERY';
+}
+
 /* Carga do dia nos campos do card: OS em execução, reservadas, pendentes e
    finalizadas no dia. Reagendada espera nova data e não conta.
    Retirada e Lib. porta contam sempre, mesmo com a lista das opcionais

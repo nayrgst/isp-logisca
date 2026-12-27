@@ -18,7 +18,7 @@
    - Depois de contar, a OS não sai do total do dia: termina como realizada,
      não realizada, posicionada, transferida, reagendada ou pendente.
    - OS que já entrou como aguardando agendamento nunca conta (alerta). */
-import { classifyLoad, classifyOrderType, isNotDoneClosure, type LoadKind, type OrderCategory } from '@/lib/hubsoft/stages';
+import { classifyLoad, classifyOrderType, isFieldOrDelivery, isNotDoneClosure, type LoadKind, type OrderCategory } from '@/lib/hubsoft/stages';
 
 export const VALIDATION_MS = 30 * 60 * 1000;
 export const DAY_START_TIME = '07:00';
@@ -210,12 +210,18 @@ export interface LedgerRow {
 /* OS que ficou pendente de um dia anterior e a sincronização passou para a
    carga dele neste dia. Só conta se ele trabalhar nela no dia (em execução ou
    realizada). Senão é "atrasada": aparece, mas não é carga dele no dia, nem
-   quando a regional reagenda ou transfere depois. */
+   quando a regional reagenda ou transfere depois.
+   Só Field/Delivery: retirada, liberação de porta e corretiva que estão com
+   ele contam sempre nos campos do card, venham de que dia vierem. */
 export function isCarriedOverdue(
-  row: Pick<LedgerRow, 'dateKey' | 'carried' | 'lastStage' | 'finishedAt' | 'closureReason' | 'leftAt' | 'scheduledDateKey'>,
+  row: Pick<
+    LedgerRow,
+    'dateKey' | 'carried' | 'lastStage' | 'finishedAt' | 'closureReason' | 'leftAt' | 'scheduledDateKey' | 'typeDescription'
+  >,
   selectedDate: string
 ) {
   if (row.dateKey !== selectedDate || !row.carried) return false;
+  if (!isFieldOrDelivery(row.typeDescription)) return false;
   // Ainda com ele e a regional pôs para este dia: agora é carga do dia.
   if (!row.leftAt && !row.finishedAt && row.scheduledDateKey && row.scheduledDateKey >= selectedDate) return false;
   const worked =
