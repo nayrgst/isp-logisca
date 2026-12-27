@@ -42,6 +42,8 @@ import {
   getCellWaiting,
   getCellOpenLoad,
   isUnconfirmedHubsoftCell,
+  getOverdueOrderIds,
+  splitDayOrders,
 } from '@/lib/board';
 import { isSerraDouradaCityName } from '@/lib/support';
 import { buildShortNames, hasVisibleTechnicianCode } from '@/lib/technician';
@@ -476,7 +478,9 @@ export function KanbanBoard({
       totalOS,
       totalTechs: visibleTechnicians.length,
       onLeave: visibleTechnicians.filter((technician) => technician.onLeave).length,
-      hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => technician.hubsoft?.orders))),
+      // Resumo do dia: sem as OS que ficaram de dias anteriores (contadas à parte).
+      hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).day))),
+      overdue: mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).overdue)).length,
       hasHubsoft: visibleTechnicians.some((technician) => technician.hubsoft),
     };
   }, [visiblePrimaryCells, visibleTechnicians]);
@@ -488,12 +492,16 @@ export function KanbanBoard({
     const add = (cell: TechnicianCell, location: string) => {
       for (const technician of cell.technicians) {
         const name = technician.displayName ?? technician.name;
+        const overdueIds = getOverdueOrderIds(technician);
         for (const order of technician.hubsoft?.orders ?? []) {
+          const overdue = overdueIds.has(order.id);
+          // De dia anterior e já resolvida (reagendada/finalizada): fora do resumo.
+          if (overdue && (order.stage === 'FINALIZADA' || order.stage === 'REAGENDADA')) continue;
           const current = byId.get(order.id);
           if (current) {
             if (!current.technicians.includes(name)) current.technicians.push(name);
           } else {
-            byId.set(order.id, { order, technicians: [name], location });
+            byId.set(order.id, { order, technicians: [name], location, overdue });
           }
         }
       }
@@ -1515,7 +1523,7 @@ export function KanbanBoard({
         {stats.hasHubsoft && (
           <>
             <span aria-hidden className="h-4 w-px bg-line-strong" />
-            <HubsoftSummaryBar counts={stats.hubsoft} orders={summaryOrders} />
+            <HubsoftSummaryBar counts={stats.hubsoft} overdue={stats.overdue} orders={summaryOrders} />
           </>
         )}
         <UnassignedOrdersPanel orders={visibleUnassigned} canManage={canManage} />

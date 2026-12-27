@@ -10,15 +10,19 @@ export interface SummaryOrder {
   order: HubsoftOrderView;
   technicians: string[];
   location: string;
+  /** Ficou de dia anterior com o técnico: fora dos números do dia. */
+  overdue?: boolean;
 }
 
 interface Props {
   counts: HubsoftCounts;
+  /** OS de dias anteriores ainda pendentes com técnicos (não contam no dia). */
+  overdue?: number;
   /** OS da visão atual, para abrir a lista ao clicar num número. */
   orders?: SummaryOrder[];
 }
 
-type ItemKey = 'pending' | 'executing' | 'reserved' | 'notStarted' | 'rescheduled' | 'finished';
+type ItemKey = 'pending' | 'executing' | 'reserved' | 'notStarted' | 'rescheduled' | 'finished' | 'overdue';
 
 const ITEM_STAGES: Record<ItemKey, HubsoftStageKey[]> = {
   pending: ['EM_EXECUCAO', 'RESERVADA', 'NAO_EXECUTADA'],
@@ -27,6 +31,7 @@ const ITEM_STAGES: Record<ItemKey, HubsoftStageKey[]> = {
   notStarted: ['NAO_EXECUTADA'],
   rescheduled: ['REAGENDADA'],
   finished: ['FINALIZADA'],
+  overdue: ['EM_EXECUCAO', 'RESERVADA', 'NAO_EXECUTADA'],
 };
 
 /* Mesma regra do countOrders: a transferida que já saiu (ou está chegando)
@@ -36,7 +41,7 @@ const countsHere = (order: HubsoftOrderView) =>
 
 /* Resumo das OS do Hubsoft na visão filtrada atual. Clicar num número abre a
    lista das OS com o técnico e onde ele está no quadro (cidade ou Ausente). */
-export function HubsoftSummaryBar({ counts, orders = [] }: Props) {
+export function HubsoftSummaryBar({ counts, overdue = 0, orders = [] }: Props) {
   const [openKey, setOpenKey] = useState<ItemKey | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const now = useNow();
@@ -64,6 +69,9 @@ export function HubsoftSummaryBar({ counts, orders = [] }: Props) {
     { key: 'notStarted', label: 'Pendentes', value: counts.notStarted, tone: 'text-ink-muted' },
     { key: 'rescheduled', label: 'Reagendadas', value: counts.rescheduled, tone: 'text-absent' },
     { key: 'finished', label: 'Finalizadas', value: counts.finished, tone: 'text-ok' },
+    ...(overdue > 0
+      ? [{ key: 'overdue' as const, label: 'Atrasadas de dias anteriores', value: overdue, tone: 'text-danger' }]
+      : []),
   ];
 
   const groups = useMemo(() => {
@@ -72,6 +80,8 @@ export function HubsoftSummaryBar({ counts, orders = [] }: Props) {
     const byLocation = new Map<string, SummaryOrder[]>();
     for (const item of orders) {
       if (!stages.includes(item.order.stage) || !countsHere(item.order)) continue;
+      // Atrasadas só no item delas; os outros números são do dia.
+      if (Boolean(item.overdue) !== (openKey === 'overdue')) continue;
       byLocation.set(item.location, [...(byLocation.get(item.location) ?? []), item]);
     }
     return Array.from(byLocation).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));

@@ -375,3 +375,23 @@ export function getCellLedger(cell: Pick<TechnicianCell, 'technicians'>) {
   const ledger: TechnicianDayLedger = { status, alert, entries };
   return { ...ledger, summary: summarizeLedger(ledger, showOptional) };
 }
+
+/* OS que ficaram de dias anteriores com o técnico sem ele trabalhar nelas no
+   dia (registro do dia: `overdue`). Não entram no resumo do dia. */
+export function getOverdueOrderIds(technician: Pick<TechnicianWithCity, 'hubsoft'>) {
+  return new Set(
+    (technician.hubsoft?.ledger?.entries ?? []).filter((entry) => entry.overdue).map((entry) => entry.orderId)
+  );
+}
+
+/** As OS do card que são do dia (sem as atrasadas de dias anteriores) e as atrasadas. */
+export function splitDayOrders(technician: Pick<TechnicianWithCity, 'hubsoft'>) {
+  const overdueIds = getOverdueOrderIds(technician);
+  const orders = technician.hubsoft?.orders ?? [];
+  return {
+    day: orders.filter((order) => !overdueIds.has(order.id)),
+    overdue: orders.filter(
+      (order) => overdueIds.has(order.id) && order.stage !== 'FINALIZADA' && order.stage !== 'REAGENDADA'
+    ),
+  };
+}
