@@ -17,6 +17,7 @@ interface Props {
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard', supervisorOnly: false },
   { href: '/encerramento-os', label: 'Central de Textos', supervisorOnly: false },
+  { href: '/bloqueio-carga', label: 'Bloqueio de carga', supervisorOnly: false },
   { href: '/admin', label: 'Administração', supervisorOnly: true },
 ];
 

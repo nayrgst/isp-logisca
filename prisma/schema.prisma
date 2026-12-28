@@ -310,3 +310,31 @@ model HubsoftLoadEntry {
   @@index([technicianHubsoftId, actedAt])
   @@map("hubsoft_load_entries")
 }
+
+/* Pedidos de bloqueio de horário na Agenda de Técnicos do Hubsoft, feitos na
+   página "Bloqueio de carga". Uma linha por técnico. O ISP do notebook pega
+   os PENDENTE e cria o bloqueio no Hubsoft (raspagem_de_dados/bloqueio_hubsoft.py). */
+model HubsoftTimeBlock {
+  id                  String    @id @default(cuid())
+  batchId             String // mesmo pedido com vários técnicos
+  technicianHubsoftId Int
+  technicianName      String
+  regional            String
+  description         String
+  startDate           String // YYYY-MM-DD
+  startTime           String // HH:mm
+  endDate             String
+  endTime             String
+  status              String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO | CANCELADO
+  error               String?
+  hubsoftBlockId      Int? // id_usuario_bloqueio_horario devolvido pelo Hubsoft
+  createdById         String
+  createdByName       String
+  createdAt           DateTime  @default(now())
+  startedAt           DateTime?
+  finishedAt          DateTime?
+
+  @@index([status])
+  @@index([regional, createdAt])
+  @@map("hubsoft_time_blocks")
+}
