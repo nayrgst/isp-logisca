@@ -1,7 +1,27 @@
 /* Bloqueio de carga: pedidos de bloqueio de horário na Agenda de Técnicos do
    Hubsoft. Tipos, rótulos e validação usados pela página e pelas ações. */
 
-export type TimeBlockStatus = 'PENDENTE' | 'EXECUTANDO' | 'CONCLUIDO' | 'ERRO' | 'CANCELADO' | 'SIMULADO';
+export type TimeBlockStatus =
+  | 'PENDENTE'
+  | 'EXECUTANDO'
+  | 'CONCLUIDO'
+  | 'ERRO'
+  | 'CANCELADO'
+  | 'SIMULADO'
+  | 'DESBLOQUEIO_PENDENTE'
+  | 'DESBLOQUEANDO'
+  | 'DESBLOQUEADO'
+  | 'ERRO_DESBLOQUEIO';
+
+/** Situações em que o robô ainda vai mexer no Hubsoft (a página se atualiza sozinha). */
+export const TIME_BLOCK_ACTIVE: TimeBlockStatus[] = ['PENDENTE', 'EXECUTANDO', 'DESBLOQUEIO_PENDENTE', 'DESBLOQUEANDO'];
+
+export type HubsoftAccountView = {
+  email: string;
+  status: 'VERIFICANDO' | 'OK' | 'ERRO';
+  error: string | null;
+  verifiedAt: string | null;
+};
 
 export type TimeBlockView = {
   id: string;
@@ -19,7 +39,59 @@ export type TimeBlockView = {
   createdByName: string;
   createdAt: string;
   finishedAt: string | null;
+  canUnblock: boolean;
+  unblockedByName: string | null;
+  unblockedAt: string | null;
 };
+
+/** Bloqueio em aberto lido da agenda do Hubsoft (busca do desbloqueio). */
+export type HubsoftOpenBlock = {
+  id: number;
+  technicianHubsoftId: number;
+  technicianName: string;
+  description: string;
+  startAt: string; // YYYY-MM-DD HH:mm
+  endAt: string;
+  fromIsp: boolean;
+};
+
+export type BlockLookupView = {
+  id: string;
+  status: 'PENDENTE' | 'EXECUTANDO' | 'CONCLUIDO' | 'ERRO';
+  error: string | null;
+  blocks: HubsoftOpenBlock[];
+};
+
+export type UnblockStatus = 'PENDENTE' | 'EXECUTANDO' | 'CONCLUIDO' | 'ERRO' | 'CANCELADO' | 'SIMULADO';
+
+export type UnblockView = {
+  id: string;
+  hubsoftBlockId: number;
+  technicianName: string;
+  regional: string;
+  description: string;
+  startAt: string;
+  endAt: string;
+  status: UnblockStatus;
+  error: string | null;
+  requestedByName: string;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
+export const UNBLOCK_STATUS_LABELS: Record<UnblockStatus, string> = {
+  PENDENTE: 'Na fila',
+  EXECUTANDO: 'Desbloqueando no Hubsoft…',
+  CONCLUIDO: 'Desbloqueado no Hubsoft',
+  ERRO: 'Erro',
+  CANCELADO: 'Cancelado',
+  SIMULADO: 'Simulado (nada apagado)',
+};
+
+/** Descrição sem o prefixo que o Hubsoft põe ("[BLOQUEIO DE HORÁRIO] - "). */
+export function cleanBlockDescription(text: string) {
+  return text.replace(/^\s*\[BLOQUEIO DE HOR[ÁA]RIO\]\s*-?\s*/i, '');
+}
 
 export type TimeBlockTechnician = {
   hubsoftId: number;
@@ -44,6 +116,10 @@ export const TIME_BLOCK_STATUS_LABELS: Record<TimeBlockStatus, string> = {
   ERRO: 'Erro',
   CANCELADO: 'Cancelado',
   SIMULADO: 'Simulado (não salvo)',
+  DESBLOQUEIO_PENDENTE: 'Desbloqueio na fila',
+  DESBLOQUEANDO: 'Desbloqueando no Hubsoft…',
+  DESBLOQUEADO: 'Desbloqueado',
+  ERRO_DESBLOQUEIO: 'Erro ao desbloquear',
 };
 
 export const MAX_TECHNICIANS_PER_REQUEST = 60;

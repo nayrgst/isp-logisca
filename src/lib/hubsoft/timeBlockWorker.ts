@@ -1,10 +1,15 @@
-/* Fila do "Bloqueio de carga": a cada 15 s pega os pedidos PENDENTE e roda
-   raspagem_de_dados/bloqueio_hubsoft.py, que cria o bloqueio de horário na
-   Agenda de Técnicos do Hubsoft. Só roda na instância do notebook (a que tem o
-   coletor); na Vercel a página só grava o pedido no banco.
+/* Fila do "Bloqueio de carga": a cada 15 s
+   1. testa o login das contas do Hubsoft recém-conectadas;
+   2. cria os bloqueios pedidos, busca os bloqueios em aberto dos técnicos e
+      apaga os bloqueios pedidos no "Desbloqueio de carga",
+   rodando raspagem_de_dados/bloqueio_hubsoft.py com a conta do Hubsoft de
+   quem pediu (a senha é aberta aqui com a chave privada do notebook).
+   Só roda na instância do notebook (a que tem o coletor); na Vercel a página
+   só grava o pedido no banco.
 
    HUBSOFT_TIME_BLOCK_WORKER=0 desliga; =1 liga mesmo sem o arquivo do coletor.
-   HUBSOFT_TIME_BLOCK_SIMULATE=1 preenche o formulário e fecha sem salvar. */
+   HUBSOFT_TIME_BLOCK_SIMULATE=1 preenche o formulário e fecha sem salvar.
+   HUBSOFT_CREDENTIAL_KEY_PATH: chave privada (padrão ~/.local/isp-logistica/hubsoft-credenciais.pem). */
 
 import { prisma } from '@/lib/prisma';
 import { runtimeFs as fs, runtimePath as path } from '@/lib/runtimeFs';
@@ -12,16 +17,27 @@ import { getHubsoftPaths } from '@/lib/hubsoftSync';
 import { getTodayDateKey } from '@/lib/schedule';
 
 type ChildProcessModule = typeof import('child_process');
-const childProcess = (process as unknown as { getBuiltinModule(id: string): unknown }).getBuiltinModule(
-  'child_process'
-) as ChildProcessModule;
+type CryptoModule = typeof import('crypto');
+type OsModule = typeof import('os');
+const builtin = (id: string) => (process as unknown as { getBuiltinModule(id: string): unknown }).getBuiltinModule(id);
+const childProcess = builtin('child_process') as ChildProcessModule;
+const nodeCrypto = builtin('crypto') as CryptoModule;
+const nodeOs = builtin('os') as OsModule;
 
 const POLL_MS = 15_000;
-const BATCH = 20;
+const BATCH = 30;
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const STALE_MS = 20 * 60_000;
 
-type ScriptResult = { id: string; ok: boolean; erro?: string; hubsoftBlockId?: number | null; simulado?: boolean };
+type Account = { email: string; senha: string; perfil: string };
+type ItemResult = { id: string; ok: boolean; erro?: string; hubsoftBlockId?: number | null; simulado?: boolean };
+type LookupResult = { id: string; ok: boolean; erro?: string; bloqueios?: unknown[] };
+type ScriptOutput = {
+  login?: { ok: boolean; erro?: string };
+  resultados?: ItemResult[];
+  desbloqueios?: ItemResult[];
+  consultas?: LookupResult[];
+};
 
 const globalForWorker = globalThis as unknown as { timeBlockWorkerStarted?: boolean };
 
@@ -29,7 +45,31 @@ function collectorDir() {
   return process.env.HUBSOFT_COLLECTOR_DIR || path.dirname(getHubsoftPaths().jsonPath);
 }
 
-function runScript(payload: unknown): Promise<ScriptResult[]> {
+function keyPath() {
+  return (
+    process.env.HUBSOFT_CREDENTIAL_KEY_PATH ||
+    path.join(nodeOs.homedir(), '.local', 'isp-logistica', 'hubsoft-credenciais.pem')
+  );
+}
+
+let privateKey: string | null = null;
+async function decrypt(passwordEnc: string) {
+  privateKey ??= await fs.readFile(keyPath(), 'utf8');
+  return nodeCrypto
+    .privateDecrypt(
+      { key: privateKey, padding: nodeCrypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      Buffer.from(passwordEnc, 'base64')
+    )
+    .toString('utf8');
+}
+
+async function loadAccount(userId: string): Promise<Account | null> {
+  const row = await prisma.hubsoftCredential.findUnique({ where: { userId } });
+  if (!row || row.status !== 'OK') return null;
+  return { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: userId };
+}
+
+function runScript(payload: unknown): Promise<ScriptOutput> {
   const dir = collectorDir();
   const python = path.join(dir, '.venv', 'bin', 'python');
   return new Promise((resolve, reject) => {
@@ -50,7 +90,7 @@ function runScript(payload: unknown): Promise<ScriptResult[]> {
       clearTimeout(timer);
       const last = out.trim().split('\n').pop() ?? '';
       try {
-        resolve((JSON.parse(last) as { resultados: ScriptResult[] }).resultados ?? []);
+        resolve(JSON.parse(last) as ScriptOutput);
       } catch {
         reject(new Error(`Robô do Hubsoft terminou sem resposta (código ${code}). ${err.trim().split('\n').pop() ?? ''}`));
       }
@@ -59,78 +99,243 @@ function runScript(payload: unknown): Promise<ScriptResult[]> {
   });
 }
 
-async function tick(simulate: boolean) {
+/** Testa o login das contas recém-conectadas (começa com o navegador do zero). */
+async function verifyAccounts() {
+  const rows = await prisma.hubsoftCredential.findMany({ where: { status: 'VERIFICANDO' }, take: 3 });
+  for (const row of rows) {
+    let status = 'ERRO';
+    let error: string | null = null;
+    try {
+      const output = await runScript({
+        verificar: true,
+        conta: { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: row.userId },
+      });
+      if (output.login?.ok) status = 'OK';
+      else error = output.login?.erro ?? 'Não foi possível entrar no Hubsoft.';
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    // Só grava se ninguém trocou a senha enquanto testava.
+    await prisma.hubsoftCredential.updateMany({
+      where: { userId: row.userId, passwordEnc: row.passwordEnc, status: 'VERIFICANDO' },
+      data: { status, error: error?.slice(0, 300) ?? null, verifiedAt: status === 'OK' ? new Date() : null },
+    });
+    console.log(`[bloqueio] Conta do Hubsoft de ${row.userId}: ${status === 'OK' ? 'login ok' : 'login falhou'}.`);
+  }
+}
+
+/** Apaga as sessões salvas de quem removeu a conta do Hubsoft. */
+async function cleanProfiles() {
+  const base = path.join(collectorDir(), 'sessao_bloqueio');
+  const dirs = await fs.readdir(base).catch(() => [] as string[]);
+  if (dirs.length === 0) return;
+  const kept = new Set(
+    (await prisma.hubsoftCredential.findMany({ where: { userId: { in: dirs } }, select: { userId: true } })).map(
+      (row) => row.userId
+    )
+  );
+  for (const dir of dirs) {
+    if (!kept.has(dir)) await fs.rm(path.join(base, dir), { recursive: true, force: true });
+  }
+}
+
+type Job = {
+  blocks: Awaited<ReturnType<typeof prisma.hubsoftTimeBlock.findMany>>;
+  unblocks: Awaited<ReturnType<typeof prisma.hubsoftUnblockRequest.findMany>>;
+  lookups: Awaited<ReturnType<typeof prisma.hubsoftBlockLookup.findMany>>;
+};
+
+async function claim() {
+  const now = new Date();
+  const [blocks, unblocks, lookups] = await Promise.all([
+    prisma.hubsoftTimeBlock.findMany({ where: { status: 'PENDENTE' }, orderBy: { createdAt: 'asc' }, take: BATCH }),
+    prisma.hubsoftUnblockRequest.findMany({ where: { status: 'PENDENTE' }, orderBy: { createdAt: 'asc' }, take: BATCH }),
+    prisma.hubsoftBlockLookup.findMany({ where: { status: 'PENDENTE' }, orderBy: { createdAt: 'asc' }, take: 10 }),
+  ]);
+  await Promise.all([
+    prisma.hubsoftTimeBlock.updateMany({
+      where: { id: { in: blocks.map((row) => row.id) }, status: 'PENDENTE' },
+      data: { status: 'EXECUTANDO', startedAt: now },
+    }),
+    prisma.hubsoftUnblockRequest.updateMany({
+      where: { id: { in: unblocks.map((row) => row.id) }, status: 'PENDENTE' },
+      data: { status: 'EXECUTANDO', startedAt: now },
+    }),
+    prisma.hubsoftBlockLookup.updateMany({
+      where: { id: { in: lookups.map((row) => row.id) }, status: 'PENDENTE' },
+      data: { status: 'EXECUTANDO' },
+    }),
+  ]);
+  // Só os que esta rodada marcou (outra instância pode ter pego antes).
+  const [b, u, l] = await Promise.all([
+    prisma.hubsoftTimeBlock.findMany({ where: { id: { in: blocks.map((row) => row.id) }, status: 'EXECUTANDO', startedAt: now } }),
+    prisma.hubsoftUnblockRequest.findMany({
+      where: { id: { in: unblocks.map((row) => row.id) }, status: 'EXECUTANDO', startedAt: now },
+    }),
+    prisma.hubsoftBlockLookup.findMany({ where: { id: { in: lookups.map((row) => row.id) }, status: 'EXECUTANDO' } }),
+  ]);
+  return { blocks: b, unblocks: u, lookups: l };
+}
+
+async function failStale() {
   // Execução interrompida (ISP reiniciado no meio): não repete sozinho, pois
-  // o bloqueio pode ter sido salvo. Fica como erro para conferir e tentar de novo.
+  // pode ter sido feita no Hubsoft. Fica como erro para conferir e tentar de novo.
+  const stale = new Date(Date.now() - STALE_MS);
+  const interrupted = 'Execução interrompida. Confira na agenda do Hubsoft antes de tentar de novo.';
   await prisma.hubsoftTimeBlock.updateMany({
-    where: { status: 'EXECUTANDO', startedAt: { lt: new Date(Date.now() - STALE_MS) } },
+    where: { status: 'EXECUTANDO', startedAt: { lt: stale } },
+    data: { status: 'ERRO', error: interrupted, finishedAt: new Date() },
+  });
+  const staleUnblocks = await prisma.hubsoftUnblockRequest.findMany({
+    where: { status: 'EXECUTANDO', startedAt: { lt: stale } },
+    select: { id: true, hubsoftBlockId: true },
+  });
+  for (const row of staleUnblocks) await finishUnblock(row.id, row.hubsoftBlockId, 'ERRO', interrupted);
+  await prisma.hubsoftBlockLookup.updateMany({
+    where: { status: { in: ['PENDENTE', 'EXECUTANDO'] }, createdAt: { lt: stale } },
+    data: { status: 'ERRO', error: 'A busca demorou demais. Busque de novo.', finishedAt: new Date() },
+  });
+}
+
+/** Fecha o desbloqueio e acerta o pedido de bloqueio do ISP com o mesmo bloqueio. */
+async function finishUnblock(id: string, hubsoftBlockId: number, status: string, error: string | null) {
+  await prisma.hubsoftUnblockRequest.update({
+    where: { id },
+    data: { status, error: error?.slice(0, 500) ?? null, finishedAt: new Date() },
+  });
+  const blockStatus = status === 'CONCLUIDO' ? 'DESBLOQUEADO' : status === 'ERRO' ? 'ERRO_DESBLOQUEIO' : 'CONCLUIDO';
+  await prisma.hubsoftTimeBlock.updateMany({
+    where: { hubsoftBlockId, status: { in: ['CONCLUIDO', 'DESBLOQUEIO_PENDENTE', 'ERRO_DESBLOQUEIO'] } },
     data: {
-      status: 'ERRO',
-      error: 'Execução interrompida. Confira na agenda do Hubsoft antes de tentar de novo.',
-      finishedAt: new Date(),
+      status: blockStatus,
+      error: status === 'ERRO' ? error?.slice(0, 500) : null,
+      unblockedAt: status === 'CONCLUIDO' ? new Date() : null,
     },
   });
+}
 
-  const pending = await prisma.hubsoftTimeBlock.findMany({
-    where: { status: 'PENDENTE' },
-    orderBy: { createdAt: 'asc' },
-    take: BATCH,
-    select: { id: true },
-  });
-  if (pending.length === 0) return;
+async function runJobs(simulate: boolean) {
+  await failStale();
+  const claimed = await claim();
+  if (claimed.blocks.length + claimed.unblocks.length + claimed.lookups.length === 0) return;
 
-  const ids = pending.map((row) => row.id);
-  await prisma.hubsoftTimeBlock.updateMany({
-    where: { id: { in: ids }, status: 'PENDENTE' },
-    data: { status: 'EXECUTANDO', startedAt: new Date() },
-  });
-  const rows = await prisma.hubsoftTimeBlock.findMany({ where: { id: { in: ids }, status: 'EXECUTANDO' } });
+  const failBlock = (id: string, error: string) =>
+    prisma.hubsoftTimeBlock.update({
+      where: { id },
+      data: { status: 'ERRO', error: error.slice(0, 500), finishedAt: new Date() },
+    });
+  const failLookup = (id: string, error: string) =>
+    prisma.hubsoftBlockLookup.update({
+      where: { id },
+      data: { status: 'ERRO', error: error.slice(0, 500), finishedAt: new Date() },
+    });
 
+  // Um lote por usuário: cada um com a própria conta do Hubsoft.
   const today = getTodayDateKey();
-  const late = rows.filter((row) => row.startDate < today);
-  for (const row of late) {
-    await prisma.hubsoftTimeBlock.update({
-      where: { id: row.id },
-      data: { status: 'ERRO', error: 'A data de início já passou.', finishedAt: new Date() },
-    });
+  const groups = new Map<string, Job>();
+  const group = (owner: string) => {
+    if (!groups.has(owner)) groups.set(owner, { blocks: [], unblocks: [], lookups: [] });
+    return groups.get(owner) as Job;
+  };
+  for (const row of claimed.blocks) {
+    if (row.startDate < today) await failBlock(row.id, 'A data de início já passou.');
+    else group(row.executorId ?? row.createdById).blocks.push(row);
   }
-  const toRun = rows.filter((row) => row.startDate >= today);
-  if (toRun.length === 0) return;
+  for (const row of claimed.unblocks) group(row.requestedById).unblocks.push(row);
+  for (const row of claimed.lookups) group(row.userId).lookups.push(row);
 
-  console.log(`[bloqueio] Criando ${toRun.length} bloqueio(s) de horário no Hubsoft${simulate ? ' (simulação)' : ''}.`);
-  let results: ScriptResult[] = [];
-  let failure: string | null = null;
-  try {
-    results = await runScript({
-      simular: simulate,
-      bloqueios: toRun.map((row) => ({
-        id: row.id,
-        tecnicoId: row.technicianHubsoftId,
-        descricao: row.description,
-        inicio: `${row.startDate} ${row.startTime}`,
-        fim: `${row.endDate} ${row.endTime}`,
-      })),
-    });
-  } catch (error) {
-    failure = error instanceof Error ? error.message : String(error);
-  }
+  for (const [owner, job] of groups) {
+    let account: Account | null = null;
+    let failure: string | null = null;
+    try {
+      account = await loadAccount(owner);
+      if (!account) failure = 'Conta do Hubsoft de quem pediu não está conectada. Conecte na página e tente de novo.';
+    } catch (e) {
+      failure = `Não foi possível abrir a senha guardada: ${e instanceof Error ? e.message : String(e)}`;
+    }
 
-  const byId = new Map(results.map((result) => [result.id, result]));
-  for (const row of toRun) {
-    const result = byId.get(row.id);
-    const ok = Boolean(result?.ok);
-    await prisma.hubsoftTimeBlock.update({
-      where: { id: row.id },
-      data: {
-        status: ok ? (result?.simulado ? 'SIMULADO' : 'CONCLUIDO') : 'ERRO',
-        error: ok ? null : (result?.erro ?? failure ?? 'Sem resposta do robô do Hubsoft.').slice(0, 500),
-        hubsoftBlockId: ok && typeof result?.hubsoftBlockId === 'number' ? result.hubsoftBlockId : null,
-        finishedAt: new Date(),
-      },
-    });
+    let output: ScriptOutput = {};
+    if (!failure) {
+      console.log(
+        `[bloqueio] ${job.blocks.length} bloqueio(s), ${job.unblocks.length} desbloqueio(s) e ${job.lookups.length} busca(s) no Hubsoft${simulate ? ' (simulação)' : ''}.`
+      );
+      try {
+        output = await runScript({
+          conta: account,
+          simular: simulate,
+          bloqueios: job.blocks.map((row) => ({
+            id: row.id,
+            tecnicoId: row.technicianHubsoftId,
+            descricao: row.description,
+            inicio: `${row.startDate} ${row.startTime}`,
+            fim: `${row.endDate} ${row.endTime}`,
+          })),
+          consultas: job.lookups.map((row) => ({ id: row.id, tecnicoIds: row.technicianIds })),
+          desbloqueios: job.unblocks.map((row) => ({
+            id: row.id,
+            hubsoftBlockId: row.hubsoftBlockId,
+            tecnicoId: row.technicianHubsoftId,
+            inicio: row.startAt,
+          })),
+        });
+        if (output.login && !output.login.ok) {
+          failure = output.login.erro ?? 'Não foi possível entrar no Hubsoft.';
+          // Senha trocada no Hubsoft: pede para conectar de novo.
+          await prisma.hubsoftCredential.updateMany({
+            where: { userId: owner, status: 'OK' },
+            data: { status: 'ERRO', error: failure.slice(0, 300) },
+          });
+        }
+      } catch (e) {
+        failure = e instanceof Error ? e.message : String(e);
+      }
+    }
+    const fallback = failure ?? 'Sem resposta do robô do Hubsoft.';
+
+    const blockResults = new Map((output.resultados ?? []).map((result) => [result.id, result]));
+    for (const row of job.blocks) {
+      const result = blockResults.get(row.id);
+      if (!result?.ok) {
+        await failBlock(row.id, result?.erro ?? fallback);
+        continue;
+      }
+      await prisma.hubsoftTimeBlock.update({
+        where: { id: row.id },
+        data: {
+          status: result.simulado ? 'SIMULADO' : 'CONCLUIDO',
+          error: null,
+          hubsoftBlockId: typeof result.hubsoftBlockId === 'number' ? result.hubsoftBlockId : null,
+          finishedAt: new Date(),
+        },
+      });
+    }
+
+    const unblockResults = new Map((output.desbloqueios ?? []).map((result) => [result.id, result]));
+    for (const row of job.unblocks) {
+      const result = unblockResults.get(row.id);
+      if (!result?.ok) await finishUnblock(row.id, row.hubsoftBlockId, 'ERRO', result?.erro ?? fallback);
+      else await finishUnblock(row.id, row.hubsoftBlockId, result.simulado ? 'SIMULADO' : 'CONCLUIDO', null);
+    }
+
+    const lookupResults = new Map((output.consultas ?? []).map((result) => [result.id, result]));
+    for (const row of job.lookups) {
+      const result = lookupResults.get(row.id);
+      if (!result?.ok) {
+        await failLookup(row.id, result?.erro ?? fallback);
+        continue;
+      }
+      await prisma.hubsoftBlockLookup.update({
+        where: { id: row.id },
+        data: { status: 'CONCLUIDO', result: (result.bloqueios ?? []) as object[], finishedAt: new Date() },
+      });
+    }
   }
-  const done = toRun.filter((row) => byId.get(row.id)?.ok).length;
-  console.log(`[bloqueio] ${done} de ${toRun.length} bloqueio(s) feitos.`);
+}
+
+async function tick(simulate: boolean) {
+  await verifyAccounts();
+  await runJobs(simulate);
+  await cleanProfiles();
 }
 
 export async function startTimeBlockWorker() {
@@ -146,8 +351,9 @@ export async function startTimeBlockWorker() {
   }
   try {
     await fs.access(path.join(collectorDir(), 'bloqueio_hubsoft.py'));
+    await fs.access(keyPath());
   } catch {
-    console.log('[bloqueio] bloqueio_hubsoft.py não encontrado; fila do bloqueio de carga desligada.');
+    console.log('[bloqueio] Falta bloqueio_hubsoft.py ou a chave das contas do Hubsoft; fila do bloqueio de carga desligada.');
     return;
   }
 

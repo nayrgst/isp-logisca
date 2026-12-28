@@ -325,16 +325,80 @@ model HubsoftTimeBlock {
   startTime           String // HH:mm
   endDate             String
   endTime             String
-  status              String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO | CANCELADO
+  status              String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO | CANCELADO | DESBLOQUEIO_PENDENTE | DESBLOQUEANDO | DESBLOQUEADO | ERRO_DESBLOQUEIO
   error               String?
   hubsoftBlockId      Int? // id_usuario_bloqueio_horario devolvido pelo Hubsoft
+  // Quem executa no Hubsoft (com a conta dele): quem pediu, ou quem mandou tentar de novo.
+  executorId          String?
   createdById         String
   createdByName       String
+  createdAt           DateTime  @default(now())
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  // Desbloqueio (apaga o bloqueio no Hubsoft com a conta de quem pediu)
+  unblockedById       String?
+  unblockedByName     String?
+  unblockRequestedAt  DateTime?
+  unblockedAt         DateTime?
+
+  @@index([status])
+  @@index([regional, createdAt])
+  @@map("hubsoft_time_blocks")
+}
+
+/* Conta do Hubsoft de cada usuário do ISP, para o bloqueio de carga ficar no
+   nome de quem bloqueou. A senha é criptografada com a chave pública
+   (src/lib/hubsoft/credentialKey.ts); só o notebook tem a chave que abre. */
+model HubsoftCredential {
+  userId       String    @id
+  hubsoftEmail String
+  passwordEnc  String
+  status       String    @default("VERIFICANDO") // VERIFICANDO | OK | ERRO
+  error        String?
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("hubsoft_credentials")
+}
+
+/* Busca dos bloqueios de horário em aberto de técnicos, direto na agenda do
+   Hubsoft (inclui os feitos fora do ISP). Feita pelo robô com a conta de quem pediu. */
+model HubsoftBlockLookup {
+  id            String    @id @default(cuid())
+  userId        String
+  technicianIds Int[]
+  status        String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO
+  result        Json?
+  error         String?
+  createdAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  @@index([userId, createdAt])
+  @@map("hubsoft_block_lookups")
+}
+
+/* Desbloqueio de carga: apagar um bloqueio de horário da agenda do Hubsoft
+   (clicando no bloqueio e na lixeira), com a conta de quem pediu. */
+model HubsoftUnblockRequest {
+  id                  String    @id @default(cuid())
+  hubsoftBlockId      Int
+  technicianHubsoftId Int
+  technicianName      String
+  regional            String
+  description         String
+  startAt             String // YYYY-MM-DD HH:mm
+  endAt               String
+  timeBlockId         String? // pedido de bloqueio do ISP, quando o bloqueio veio dele
+  status              String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO | CANCELADO | SIMULADO
+  error               String?
+  requestedById       String
+  requestedByName     String
   createdAt           DateTime  @default(now())
   startedAt           DateTime?
   finishedAt          DateTime?
 
   @@index([status])
   @@index([regional, createdAt])
-  @@map("hubsoft_time_blocks")
+  @@map("hubsoft_unblock_requests")
 }

@@ -5,7 +5,7 @@ import { getPageUser } from '@/lib/pageSession';
 import { getRegionalScope } from '@/lib/access';
 import { getTodayDateKey } from '@/lib/schedule';
 import { compareRegionals } from '@/lib/regional';
-import { listTimeBlocks, listTimeBlockTechnicians } from '@/lib/hubsoft/timeBlock.server';
+import { getHubsoftAccount, listTimeBlocks, listTimeBlockTechnicians, listUnblocks } from '@/lib/hubsoft/timeBlock.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +14,12 @@ export default async function TimeBlockPage() {
   const isSupervisor = user.role === 'SUPERVISOR';
   const scope = getRegionalScope(user);
 
-  const [technicians, blocks] = await Promise.all([listTimeBlockTechnicians(scope), listTimeBlocks(scope)]);
+  // Só abre para quem entrou com a conta do Hubsoft: antes disso, nada da página vai para o navegador.
+  const account = await getHubsoftAccount(user.id);
+  const connected = account?.status === 'OK';
+  const [technicians, blocks, unblocks] = connected
+    ? await Promise.all([listTimeBlockTechnicians(scope), listTimeBlocks(scope), listUnblocks(scope)])
+    : [[], [], []];
   const regionals = Array.from(new Set(technicians.map((technician) => technician.regional))).sort(compareRegionals);
 
   return (
@@ -28,10 +33,13 @@ export default async function TimeBlockPage() {
       />
       <main className="flex-1">
         <TimeBlockPanel
+          key={connected ? 'conectado' : 'entrada'}
           technicians={technicians}
           regionals={regionals}
           defaultRegional={regionals.includes(user.regional) ? user.regional : (regionals[0] ?? '')}
           initialBlocks={blocks}
+          initialUnblocks={unblocks}
+          initialAccount={account}
           todayDateKey={getTodayDateKey()}
         />
       </main>
