@@ -16,23 +16,33 @@ import {
   type TimeBlockView,
   type UnblockView,
 } from '@/lib/hubsoft/timeBlock';
-import { getBlockLookup, getHubsoftAccount, listTimeBlocks, listUnblocks } from '@/lib/hubsoft/timeBlock.server';
+import { getBlockLookup, listTimeBlocks, listUnblocks } from '@/lib/hubsoft/timeBlock.server';
+import {
+  clearCredentialCookie,
+  currentCredentialId,
+  getDeviceAccount,
+  getDeviceCredential,
+  newCredentialId,
+} from '@/lib/hubsoft/hubsoftDevice.server';
 import { HUBSOFT_CREDENTIAL_PUBLIC_KEY } from '@/lib/hubsoft/credentialKey';
 
 /* Página "Bloqueio de carga": supervisor (na regional dele), admin e
-   operacional. Cada usuário conecta a própria conta do Hubsoft: o bloqueio e o
-   desbloqueio ficam no nome dele lá. O pedido fica na fila do banco; o ISP do
+   operacional. Cada computador (navegador) conecta a própria conta do Hubsoft,
+   mesmo usando o mesmo usuário do ISP: o bloqueio e o desbloqueio ficam no
+   nome de quem fez lá. O pedido fica na fila do banco; o ISP do
    notebook executa no Hubsoft. */
 
 async function currentUser() {
   return requireSessionUser(await getServerSession(authOptions));
 }
 
-async function requireConnectedAccount(user: AppSessionUser) {
-  const account = await prisma.hubsoftCredential.findUnique({ where: { userId: user.id }, select: { status: true } });
+/** Conta do Hubsoft conectada neste navegador; devolve o id dela. */
+async function requireConnectedAccount(user: AppSessionUser): Promise<string> {
+  const account = await getDeviceCredential(user.id);
   if (account?.status !== 'OK') {
-    throw new Error('Entre com sua conta do Hubsoft na página para continuar.');
+    throw new Error('Entre com sua conta do Hubsoft neste computador para continuar.');
   }
+  return account.id;
 }
 
 export async function getTimeBlocks(): Promise<TimeBlockView[]> {
@@ -43,7 +53,7 @@ export async function getTimeBlocks(): Promise<TimeBlockView[]> {
 
 export async function getMyHubsoftAccount(): Promise<HubsoftAccountView | null> {
   const user = await currentUser();
-  return getHubsoftAccount(user.id);
+  return getDeviceAccount(user.id);
 }
 
 /** Guarda a conta do Hubsoft (senha criptografada) e pede o teste de login. */
@@ -57,24 +67,36 @@ export async function saveMyHubsoftAccount(email: string, password: string): Pro
     { key: HUBSOFT_CREDENTIAL_PUBLIC_KEY, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
     Buffer.from(secret, 'utf8')
   ).toString('base64');
-  await prisma.hubsoftCredential.upsert({
-    where: { userId: user.id },
-    create: { userId: user.id, hubsoftEmail, passwordEnc, status: 'VERIFICANDO' },
-    update: { hubsoftEmail, passwordEnc, status: 'VERIFICANDO', error: null, verifiedAt: null },
-  });
-  return getHubsoftAccount(user.id);
+  const existing = await getDeviceCredential(user.id);
+  if (existing) {
+    await prisma.hubsoftDeviceCredential.update({
+      where: { id: existing.id },
+      data: { hubsoftEmail, passwordEnc, status: 'VERIFICANDO', error: null, verifiedAt: null },
+    });
+  } else {
+    // Conta antiga deste navegador (de outro usuário do ISP) deixa de valer.
+    const previous = await currentCredentialId();
+    if (previous) await prisma.hubsoftDeviceCredential.deleteMany({ where: { id: previous } });
+    const id = await newCredentialId();
+    await prisma.hubsoftDeviceCredential.create({
+      data: { id, userId: user.id, hubsoftEmail, passwordEnc, status: 'VERIFICANDO' },
+    });
+  }
+  return getDeviceAccount(user.id);
 }
 
 /** Apaga a conta do Hubsoft guardada (o notebook apaga também a sessão salva). */
 export async function removeMyHubsoftAccount(): Promise<null> {
   const user = await currentUser();
-  await prisma.hubsoftCredential.deleteMany({ where: { userId: user.id } });
+  const id = await currentCredentialId();
+  if (id) await prisma.hubsoftDeviceCredential.deleteMany({ where: { id, userId: user.id } });
+  await clearCredentialCookie();
   return null;
 }
 
 export async function createTimeBlocks(raw: TimeBlockInput): Promise<TimeBlockView[]> {
   const user = await currentUser();
-  await requireConnectedAccount(user);
+  const credentialId = await requireConnectedAccount(user);
   const input: TimeBlockInput = {
     technicianHubsoftIds: Array.from(
       new Set((raw.technicianHubsoftIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0))
@@ -110,6 +132,7 @@ export async function createTimeBlocks(raw: TimeBlockInput): Promise<TimeBlockVi
       endDate: input.endDate,
       endTime: input.endTime,
       executorId: user.id,
+      credentialId,
       createdById: user.id,
       createdByName: user.name,
     })),
@@ -121,11 +144,11 @@ type Change = { from: string; data: Record<string, unknown>; needsAccount?: bool
 
 async function changeStatus(id: string, change: Change) {
   const user = await currentUser();
-  if (change.needsAccount) await requireConnectedAccount(user);
+  const credentialId = change.needsAccount ? await requireConnectedAccount(user) : undefined;
   const scope = getRegionalScope(user);
   const result = await prisma.hubsoftTimeBlock.updateMany({
     where: { id, status: change.from, ...(change.extra ?? {}), ...regionalWhere(scope) },
-    data: change.data,
+    data: credentialId ? { ...change.data, credentialId } : change.data,
   });
   if (result.count === 0) throw new Error('O pedido mudou de situação. Atualize a lista.');
   return { user, scope };
@@ -157,7 +180,7 @@ export async function getUnblocks(): Promise<UnblockView[]> {
 /** Busca na agenda do Hubsoft os bloqueios em aberto dos técnicos escolhidos. */
 export async function requestBlockLookup(technicianHubsoftIds: number[]): Promise<BlockLookupView | null> {
   const user = await currentUser();
-  await requireConnectedAccount(user);
+  const credentialId = await requireConnectedAccount(user);
   const ids = Array.from(new Set((technicianHubsoftIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0)));
   if (ids.length === 0) throw new Error('Selecione pelo menos um técnico.');
   if (ids.length > MAX_TECHNICIANS_PER_REQUEST) throw new Error(`Selecione no máximo ${MAX_TECHNICIANS_PER_REQUEST} técnicos.`);
@@ -165,7 +188,7 @@ export async function requestBlockLookup(technicianHubsoftIds: number[]): Promis
     where: { hubsoftId: { in: ids }, ...regionalWhere(getRegionalScope(user)) },
   });
   if (allowed !== ids.length) throw new Error('Algum técnico selecionado não é da sua regional.');
-  const row = await prisma.hubsoftBlockLookup.create({ data: { userId: user.id, technicianIds: ids } });
+  const row = await prisma.hubsoftBlockLookup.create({ data: { userId: user.id, credentialId, technicianIds: ids } });
   return getBlockLookup(user.id, row.id);
 }
 
@@ -177,7 +200,7 @@ export async function getBlockLookupResult(id: string): Promise<BlockLookupView 
 /** Põe na fila o desbloqueio dos bloqueios escolhidos da busca. */
 export async function requestUnblocks(lookupId: string, hubsoftBlockIds: number[]): Promise<UnblockView[]> {
   const user = await currentUser();
-  await requireConnectedAccount(user);
+  const credentialId = await requireConnectedAccount(user);
   const lookup = await getBlockLookup(user.id, String(lookupId ?? ''));
   if (!lookup || lookup.status !== 'CONCLUIDO') throw new Error('Busque os bloqueios de novo.');
   const wanted = new Set((hubsoftBlockIds ?? []).map(Number));
@@ -207,6 +230,7 @@ export async function requestUnblocks(lookupId: string, hubsoftBlockIds: number[
       timeBlockId: timeBlockOf.get(block.id) ?? null,
       requestedById: user.id,
       requestedByName: user.name,
+      credentialId,
     }));
   if (data.length === 0) throw new Error('Os bloqueios escolhidos não são da sua regional.');
   await prisma.hubsoftUnblockRequest.createMany({ data });
@@ -224,7 +248,7 @@ async function markTimeBlocks(hubsoftBlockIds: number[], user: AppSessionUser, s
 /** "Desbloquear" num bloqueio feito pelo ISP (aba Bloqueio de carga). */
 export async function unblockTimeBlock(id: string): Promise<TimeBlockView[]> {
   const user = await currentUser();
-  await requireConnectedAccount(user);
+  const credentialId = await requireConnectedAccount(user);
   const scope = getRegionalScope(user);
   const block = await prisma.hubsoftTimeBlock.findFirst({
     where: { id, status: { in: ['CONCLUIDO', 'ERRO_DESBLOQUEIO'] }, hubsoftBlockId: { not: null }, ...regionalWhere(scope) },
@@ -242,6 +266,7 @@ export async function unblockTimeBlock(id: string): Promise<TimeBlockView[]> {
       timeBlockId: block.id,
       requestedById: user.id,
       requestedByName: user.name,
+      credentialId,
     },
   });
   await markTimeBlocks([block.hubsoftBlockId], user, 'DESBLOQUEIO_PENDENTE');
@@ -265,11 +290,11 @@ export async function cancelUnblockRequest(id: string): Promise<UnblockView[]> {
 /** Tenta de novo um desbloqueio que deu erro, com a conta de quem clicou. */
 export async function retryUnblockRequest(id: string): Promise<UnblockView[]> {
   const user = await currentUser();
-  await requireConnectedAccount(user);
+  const credentialId = await requireConnectedAccount(user);
   const scope = getRegionalScope(user);
   const result = await prisma.hubsoftUnblockRequest.updateMany({
     where: { id, status: 'ERRO', ...regionalWhere(scope) },
-    data: { status: 'PENDENTE', error: null, requestedById: user.id, requestedByName: user.name },
+    data: { status: 'PENDENTE', error: null, requestedById: user.id, requestedByName: user.name, credentialId },
   });
   if (result.count === 0) throw new Error('O pedido mudou de situação. Atualize a lista.');
   const row = await prisma.hubsoftUnblockRequest.findUnique({ where: { id }, select: { hubsoftBlockId: true } });

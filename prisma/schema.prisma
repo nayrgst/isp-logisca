@@ -330,6 +330,7 @@ model HubsoftTimeBlock {
   hubsoftBlockId      Int? // id_usuario_bloqueio_horario devolvido pelo Hubsoft
   // Quem executa no Hubsoft (com a conta dele): quem pediu, ou quem mandou tentar de novo.
   executorId          String?
+  credentialId        String? // conta do Hubsoft (do navegador) que executa
   createdById         String
   createdByName       String
   createdAt           DateTime  @default(now())
@@ -346,9 +347,8 @@ model HubsoftTimeBlock {
   @@map("hubsoft_time_blocks")
 }
 
-/* Conta do Hubsoft de cada usuário do ISP, para o bloqueio de carga ficar no
-   nome de quem bloqueou. A senha é criptografada com a chave pública
-   (src/lib/hubsoft/credentialKey.ts); só o notebook tem a chave que abre. */
+/* Antiga: uma conta do Hubsoft por usuário do ISP (substituída pela conta por
+   navegador, HubsoftDeviceCredential). Não é mais usada. */
 model HubsoftCredential {
   userId       String    @id
   hubsoftEmail String
@@ -362,11 +362,32 @@ model HubsoftCredential {
   @@map("hubsoft_credentials")
 }
 
+/* Conta do Hubsoft conectada num navegador (computador), para o bloqueio de
+   carga ficar no nome de quem bloqueou, mesmo quando várias pessoas usam o
+   mesmo usuário do ISP. O id é o hash do código secreto guardado no cookie do
+   navegador. A senha é criptografada com a chave pública
+   (src/lib/hubsoft/credentialKey.ts); só o notebook tem a chave que abre. */
+model HubsoftDeviceCredential {
+  id           String    @id
+  userId       String
+  hubsoftEmail String
+  passwordEnc  String
+  status       String    @default("VERIFICANDO") // VERIFICANDO | OK | ERRO
+  error        String?
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("hubsoft_device_credentials")
+}
+
 /* Busca dos bloqueios de horário em aberto de técnicos, direto na agenda do
    Hubsoft (inclui os feitos fora do ISP). Feita pelo robô com a conta de quem pediu. */
 model HubsoftBlockLookup {
   id            String    @id @default(cuid())
   userId        String
+  credentialId  String?
   technicianIds Int[]
   status        String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO
   result        Json?
@@ -394,6 +415,7 @@ model HubsoftUnblockRequest {
   error               String?
   requestedById       String
   requestedByName     String
+  credentialId        String?
   createdAt           DateTime  @default(now())
   startedAt           DateTime?
   finishedAt          DateTime?

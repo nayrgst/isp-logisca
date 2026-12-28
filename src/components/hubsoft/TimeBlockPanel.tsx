@@ -201,7 +201,8 @@ function HubsoftGate({
       <h3 className={sectionTitle}>Entre com sua conta do Hubsoft</h3>
       <p className="mt-2 text-sm text-ink-muted">
         O bloqueio e o desbloqueio de carga são feitos no Hubsoft com a sua conta: na agenda dos técnicos vai aparecer
-        o seu nome. A senha fica guardada criptografada e só o sistema do notebook consegue usá-la.
+        o seu nome. A conta vale só neste computador: em outro computador, entre com a conta de quem estiver usando,
+        mesmo com o mesmo usuário do ISP. A senha fica guardada criptografada e só o sistema do notebook consegue usá-la.
       </p>
       {verifying ? (
         <p className="mt-4 text-sm text-brand">
@@ -234,7 +235,7 @@ function AccountBar({
     <div className="text-xs text-ink-subtle">
       <div className="flex flex-wrap items-center gap-2">
         <span>
-          Hubsoft: <span className="text-ok">{account.email}</span>
+          Hubsoft neste computador: <span className="text-ok">{account.email}</span>
         </span>
         <Button size="xs" variant="ghost" onClick={() => setEditing((value) => !value)}>
           Trocar conta
@@ -244,7 +245,7 @@ function AccountBar({
           variant="ghost"
           loading={pending}
           onClick={() => {
-            if (!window.confirm('Sair da sua conta do Hubsoft no ISP? Para usar a página de novo, entre outra vez.')) return;
+            if (!window.confirm('Sair da conta do Hubsoft neste computador? Para usar a página de novo, entre outra vez.')) return;
             startTransition(async () => onChange(await removeMyHubsoftAccount()));
           }}
         >

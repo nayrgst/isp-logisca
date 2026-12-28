@@ -2,8 +2,9 @@
    1. testa o login das contas do Hubsoft recém-conectadas;
    2. cria os bloqueios pedidos, busca os bloqueios em aberto dos técnicos e
       apaga os bloqueios pedidos no "Desbloqueio de carga",
-   rodando raspagem_de_dados/bloqueio_hubsoft.py com a conta do Hubsoft de
-   quem pediu (a senha é aberta aqui com a chave privada do notebook).
+   rodando raspagem_de_dados/bloqueio_hubsoft.py com a conta do Hubsoft
+   conectada no navegador (computador) de quem pediu (a senha é aberta aqui
+   com a chave privada do notebook).
    Só roda na instância do notebook (a que tem o coletor); na Vercel a página
    só grava o pedido no banco.
 
@@ -63,10 +64,10 @@ async function decrypt(passwordEnc: string) {
     .toString('utf8');
 }
 
-async function loadAccount(userId: string): Promise<Account | null> {
-  const row = await prisma.hubsoftCredential.findUnique({ where: { userId } });
+async function loadAccount(credentialId: string): Promise<Account | null> {
+  const row = await prisma.hubsoftDeviceCredential.findUnique({ where: { id: credentialId } });
   if (!row || row.status !== 'OK') return null;
-  return { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: userId };
+  return { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: row.id };
 }
 
 function runScript(payload: unknown): Promise<ScriptOutput> {
@@ -101,14 +102,14 @@ function runScript(payload: unknown): Promise<ScriptOutput> {
 
 /** Testa o login das contas recém-conectadas (começa com o navegador do zero). */
 async function verifyAccounts() {
-  const rows = await prisma.hubsoftCredential.findMany({ where: { status: 'VERIFICANDO' }, take: 3 });
+  const rows = await prisma.hubsoftDeviceCredential.findMany({ where: { status: 'VERIFICANDO' }, take: 3 });
   for (const row of rows) {
     let status = 'ERRO';
     let error: string | null = null;
     try {
       const output = await runScript({
         verificar: true,
-        conta: { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: row.userId },
+        conta: { email: row.hubsoftEmail, senha: await decrypt(row.passwordEnc), perfil: row.id },
       });
       if (output.login?.ok) status = 'OK';
       else error = output.login?.erro ?? 'Não foi possível entrar no Hubsoft.';
@@ -116,8 +117,8 @@ async function verifyAccounts() {
       error = e instanceof Error ? e.message : String(e);
     }
     // Só grava se ninguém trocou a senha enquanto testava.
-    await prisma.hubsoftCredential.updateMany({
-      where: { userId: row.userId, passwordEnc: row.passwordEnc, status: 'VERIFICANDO' },
+    await prisma.hubsoftDeviceCredential.updateMany({
+      where: { id: row.id, passwordEnc: row.passwordEnc, status: 'VERIFICANDO' },
       data: { status, error: error?.slice(0, 300) ?? null, verifiedAt: status === 'OK' ? new Date() : null },
     });
     console.log(`[bloqueio] Conta do Hubsoft de ${row.userId}: ${status === 'OK' ? 'login ok' : 'login falhou'}.`);
@@ -130,8 +131,8 @@ async function cleanProfiles() {
   const dirs = await fs.readdir(base).catch(() => [] as string[]);
   if (dirs.length === 0) return;
   const kept = new Set(
-    (await prisma.hubsoftCredential.findMany({ where: { userId: { in: dirs } }, select: { userId: true } })).map(
-      (row) => row.userId
+    (await prisma.hubsoftDeviceCredential.findMany({ where: { id: { in: dirs } }, select: { id: true } })).map(
+      (row) => row.id
     )
   );
   for (const dir of dirs) {
@@ -230,7 +231,8 @@ async function runJobs(simulate: boolean) {
       data: { status: 'ERRO', error: error.slice(0, 500), finishedAt: new Date() },
     });
 
-  // Um lote por usuário: cada um com a própria conta do Hubsoft.
+  // Um lote por conta do Hubsoft (a do navegador de quem pediu).
+  const noAccount = 'Pedido sem conta do Hubsoft. Entre com a sua conta neste computador e clique em Tentar de novo.';
   const today = getTodayDateKey();
   const groups = new Map<string, Job>();
   const group = (owner: string) => {
@@ -239,17 +241,24 @@ async function runJobs(simulate: boolean) {
   };
   for (const row of claimed.blocks) {
     if (row.startDate < today) await failBlock(row.id, 'A data de início já passou.');
-    else group(row.executorId ?? row.createdById).blocks.push(row);
+    else if (!row.credentialId) await failBlock(row.id, noAccount);
+    else group(row.credentialId).blocks.push(row);
   }
-  for (const row of claimed.unblocks) group(row.requestedById).unblocks.push(row);
-  for (const row of claimed.lookups) group(row.userId).lookups.push(row);
+  for (const row of claimed.unblocks) {
+    if (!row.credentialId) await finishUnblock(row.id, row.hubsoftBlockId, 'ERRO', noAccount);
+    else group(row.credentialId).unblocks.push(row);
+  }
+  for (const row of claimed.lookups) {
+    if (!row.credentialId) await failLookup(row.id, 'Busque de novo.');
+    else group(row.credentialId).lookups.push(row);
+  }
 
   for (const [owner, job] of groups) {
     let account: Account | null = null;
     let failure: string | null = null;
     try {
       account = await loadAccount(owner);
-      if (!account) failure = 'Conta do Hubsoft de quem pediu não está conectada. Conecte na página e tente de novo.';
+      if (!account) failure = 'A conta do Hubsoft de quem pediu saiu ou está com erro. Entre de novo na página e clique em Tentar de novo.';
     } catch (e) {
       failure = `Não foi possível abrir a senha guardada: ${e instanceof Error ? e.message : String(e)}`;
     }
@@ -281,8 +290,8 @@ async function runJobs(simulate: boolean) {
         if (output.login && !output.login.ok) {
           failure = output.login.erro ?? 'Não foi possível entrar no Hubsoft.';
           // Senha trocada no Hubsoft: pede para conectar de novo.
-          await prisma.hubsoftCredential.updateMany({
-            where: { userId: owner, status: 'OK' },
+          await prisma.hubsoftDeviceCredential.updateMany({
+            where: { id: owner, status: 'OK' },
             data: { status: 'ERRO', error: failure.slice(0, 300) },
           });
         }

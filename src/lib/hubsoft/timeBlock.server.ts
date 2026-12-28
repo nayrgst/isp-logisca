@@ -2,7 +2,6 @@ import { prisma } from '@/lib/prisma';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
 import type {
   BlockLookupView,
-  HubsoftAccountView,
   HubsoftOpenBlock,
   TimeBlockStatus,
   TimeBlockTechnician,
@@ -44,17 +43,6 @@ export async function listTimeBlocks(scope: RegionalScope): Promise<TimeBlockVie
 }
 
 /** Conta do Hubsoft do usuário (sem a senha). */
-export async function getHubsoftAccount(userId: string): Promise<HubsoftAccountView | null> {
-  const row = await prisma.hubsoftCredential.findUnique({ where: { userId } });
-  if (!row) return null;
-  return {
-    email: row.hubsoftEmail,
-    status: row.status as HubsoftAccountView['status'],
-    error: row.error,
-    verifiedAt: row.verifiedAt?.toISOString() ?? null,
-  };
-}
-
 /** Técnicos do Hubsoft (com código) das regionais do usuário. */
 export async function listTimeBlockTechnicians(scope: RegionalScope): Promise<TimeBlockTechnician[]> {
   const rows = await prisma.technician.findMany({
