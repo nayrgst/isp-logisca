@@ -1480,17 +1480,21 @@ def sincronizar_e_limpar_base(novas_os_brutas, agora=None, inicio_consulta=None)
             and not eh_status_finalizado(st_reg)
             and plano.get("_controle_ultima_verificacao") != agora_str
         ):
-            # Sumida há mais de uma coleta: uma OS pulada só porque a lista
-            # andou durante a paginação volta na coleta seguinte.
+            # Só sai depois de faltar em 2 coletas completas seguidas: uma OS
+            # pulada só porque a lista andou durante a paginação volta na
+            # coleta seguinte. (Um limite de tempo de 15 min era menor que um
+            # ciclo de ~16 min e apagava a OS na primeira falta.) Quando a OS
+            # volta, o registro é trocado pelo novo e o contador zera.
             dt_prog = parse_data_flexivel(plano.get("data_inicio_programado"), "")
-            if (
-                dt_prog is not None
-                and dt_prog.date() >= inicio_consulta
-                and dt_verif is not None
-                and (agora - dt_verif) > timedelta(minutes=15)
-            ):
-                chaves_fora_da_consulta.append(chave)
-                continue
+            if dt_prog is not None and dt_prog.date() >= inicio_consulta and dt_verif is not None:
+                faltas = int(plano.get("_controle_faltas_consulta") or 0) + 1
+                if faltas >= 2:
+                    chaves_fora_da_consulta.append(chave)
+                    continue
+                plano["_controle_faltas_consulta"] = faltas
+                if isinstance(registro["bruto"], dict):
+                    registro["bruto"]["_controle_faltas_consulta"] = faltas
+                stats["faltaram_uma_vez"] = stats.get("faltaram_uma_vez", 0) + 1
 
         if eh_status_finalizado(st_reg):
             dt_fim = obter_dt_finalizacao(plano, agora)
@@ -1872,6 +1876,7 @@ def executar_ciclo_coleta(usuario="", senha="", headless_padrao=True):
         f"  • Finalizadas excluídas (após {DIAS_RETENCAO_FINALIZADAS} dias): {stats['excluidas_pos_2_dias'] + stats['ignoradas_ja_expiradas']} O.S.\n"
         f"  • Sem aparecer na API há +48h:      {stats['excluidas_sem_verificacao']} O.S. (removidas)\n"
         f"  • Abertas fora da consulta (completa): {stats['excluidas_fora_da_consulta']} O.S. (removidas)\n"
+        f"  • Abertas que faltaram 1 vez (mantidas): {stats.get('faltaram_uma_vez', 0)} O.S.\n"
         f"  • Contagem por Status na base:      {resumo_status_str or 'vazio'}\n"
         f"  • TOTAL ATUAL NO JSON:              {stats['total_final']} O.S."
     )
