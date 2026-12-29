@@ -27,7 +27,7 @@
   "devDependencies": {
     "@prisma/adapter-pg": "^7.7.0",
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20.19.39",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.20.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
