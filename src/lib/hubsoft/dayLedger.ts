@@ -18,7 +18,15 @@
    - Depois de contar, a OS não sai do total do dia: termina como realizada,
      não realizada, posicionada, transferida, reagendada ou pendente.
    - OS que já entrou como aguardando agendamento nunca conta (alerta). */
-import { classifyLoad, classifyOrderType, isFieldOrDelivery, isNotDoneClosure, type LoadKind, type OrderCategory } from '@/lib/hubsoft/stages';
+import {
+  classifyLoad,
+  classifyOrderType,
+  isFieldOrDelivery,
+  isNotDoneClosure,
+  type LoadKind,
+  type LoadListView,
+  type OrderCategory,
+} from '@/lib/hubsoft/stages';
 
 export const VALIDATION_MS = 30 * 60 * 1000;
 export const DAY_START_TIME = '07:00';
@@ -169,11 +177,11 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
   return summary;
 }
 
-/** O que o card lista ao clicar: as OS de um quadro (FIELD, DELIVERY…) ou as pendentes. */
-export type LoadListView = LoadKind | 'PENDING';
+export type { LoadListView };
 
 /* As OS que somam no quadro clicado (mesma regra de summarizeLedger, então a
-   lista bate com o número do quadro) ou, em PENDING, as do chip "Pendentes". */
+   lista bate com o número do quadro), ou as dos chips Pendentes, Finalizadas
+   (realizadas + não realizadas) e Transferidas. */
 export function entriesForView(
   ledger: TechnicianDayLedger,
   showOptional: boolean,
@@ -185,6 +193,8 @@ export function entriesForView(
     if (hidden && kind !== 'PICKUP' && kind !== 'DOOR') return false;
     if (isUncounted(entry) || !countsForTechnician(entry, ledger.status)) return false;
     if (view === 'PENDING') return !hidden && entry.outcome === 'PENDENTE';
+    if (view === 'DONE') return !hidden && (entry.outcome === 'REALIZADA' || entry.outcome === 'NAO_REALIZADA');
+    if (view === 'TRANSFERRED') return !hidden && entry.outcome === 'TRANSFERIDA';
     return kind === view;
   });
 }

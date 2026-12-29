@@ -587,6 +587,7 @@ export function TechnicianGroupCard({
           showOptional={cell.technicians.some((technician) => technician.hubsoft?.showOptional)}
           view={osView}
           onViewChange={setOsView}
+          name={cell.technicians.map((technician) => technician.name).join(' + ')}
           removableFrom={
             isSupervisor && !readOnly
               ? (order) =>

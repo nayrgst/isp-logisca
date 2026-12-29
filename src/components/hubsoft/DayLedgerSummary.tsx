@@ -11,6 +11,7 @@ import {
   type DayLedgerSummary as Summary,
   type DayStatus,
   type LedgerEntryView,
+  type LoadListView,
 } from '@/lib/hubsoft/dayLedger';
 
 interface Props {
@@ -21,9 +22,9 @@ interface Props {
   isToday: boolean;
   /** OS do card: o histórico mostra os detalhes delas. */
   orders?: HubsoftOrderView[];
-  /** Lista aberta no card e como abrir/fechar a das pendentes. */
-  pendingOpen?: boolean;
-  onTogglePending?: () => void;
+  /** Lista aberta na janela do card e como abrir/fechar a de um chip. */
+  openView?: LoadListView | null;
+  onToggleView?: (view: LoadListView) => void;
 }
 
 const ACTIVE_STAGES = new Set(['NAO_EXECUTADA', 'RESERVADA', 'EM_EXECUCAO']);
@@ -200,9 +201,10 @@ export function DayLedgerSummary({
   entries,
   isToday,
   orders = [],
-  pendingOpen = false,
-  onTogglePending,
+  openView = null,
+  onToggleView,
 }: Props) {
+  const chipToggle = (view: LoadListView) => (onToggleView ? () => onToggleView(view) : undefined);
   const [showHistory, setShowHistory] = useState(false);
   const now = useNow();
   const liveById = new Map(orders.map((order) => [order.id, order]));
@@ -233,7 +235,14 @@ export function DayLedgerSummary({
             às 7h: {summary.atStart}
           </span>
         )}
-        <Chip label="Realizadas" value={summary.done} tone="text-ok" />
+        <Chip
+          label="Realizadas"
+          value={summary.done}
+          tone="text-ok"
+          title="Clique para ver as finalizadas"
+          onClick={chipToggle('DONE')}
+          active={openView === 'DONE'}
+        />
         <Chip
           label="Não realizadas"
           value={summary.notDone}
@@ -246,7 +255,14 @@ export function DayLedgerSummary({
           tone="text-absent"
           title="Ele colocou em aguardando agendamento"
         />
-        <Chip label="⇄ Transferidas" value={summary.transferred} tone="text-ink-muted" title="Saíram dele para outro técnico depois de contar" />
+        <Chip
+          label="⇄ Transferidas"
+          value={summary.transferred}
+          tone="text-ink-muted"
+          title="Saíram dele para outro técnico depois de contar. Clique para ver."
+          onClick={chipToggle('TRANSFERRED')}
+          active={openView === 'TRANSFERRED'}
+        />
         <Chip label="Reagendadas" value={summary.rescheduled} tone="text-absent" title="O escritório mudou a data" />
         <Chip label="Finalizadas por outro" value={summary.finishedByOther} tone="text-ink-muted" />
         <Chip
@@ -254,8 +270,8 @@ export function DayLedgerSummary({
           value={summary.pending}
           tone="text-warn"
           title="Ainda com ele, sem finalizar. Clique para ver as OS."
-          onClick={onTogglePending}
-          active={pendingOpen}
+          onClick={chipToggle('PENDING')}
+          active={openView === 'PENDING'}
         />
         <Chip
           label="Em validação"

@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useMemo, useRef, useTransition } from 'react';
 import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
 import { useToast } from '@/components/ui/Toast';
 import { removeOrderFromLoad } from '@/app/actions/hubsoftLoad';
@@ -8,6 +8,7 @@ import { useNow } from '@/lib/useNow';
 import { isBottleneck, ordersForView, type HubsoftCounts, type HubsoftOrderView } from '@/lib/hubsoft/stages';
 import { entriesForView, type LoadListView } from '@/lib/hubsoft/dayLedger';
 import { DayLedgerSummary, LedgerEntryRow } from '@/components/hubsoft/DayLedgerSummary';
+import { OsListPopover } from '@/components/hubsoft/OsListPopover';
 import type { getCellLedger } from '@/lib/board';
 
 export type { LoadListView };
@@ -19,6 +20,8 @@ const VIEW_LABELS: Record<LoadListView, string> = {
   DOOR: 'Lib. porta',
   CORRECTIVE: 'Corretiva',
   PENDING: 'Pendentes',
+  DONE: 'Finalizadas',
+  TRANSFERRED: 'Transferidas',
 };
 
 interface Props {
@@ -32,9 +35,11 @@ interface Props {
   liveOrders?: HubsoftOrderView[];
   /** Retiradas/RN à mostra no quadro (sem registro do dia). */
   showOptional?: boolean;
-  /** Lista aberta: as OS de um quadro (clicado no card) ou as pendentes. */
+  /** Lista aberta na janela ao lado do card: um quadro, pendentes, finalizadas ou transferidas. */
   view: LoadListView | null;
   onViewChange: (view: LoadListView | null) => void;
+  /** Nome do técnico (ou da dupla) no título da janela. */
+  name?: string;
 }
 
 /* Bloco do Hubsoft no card do técnico (ou da dupla): carga pendente
@@ -49,9 +54,20 @@ export function HubsoftTechnicianPanel({
   showOptional = false,
   view,
   onViewChange,
+  name,
 }: Props) {
   const [isPending, startTransition] = useTransition();
-  const togglePending = () => onViewChange(view === 'PENDING' ? null : 'PENDING');
+  const toggle = (next: LoadListView) => onViewChange(view === next ? null : next);
+  // A janela abre ao lado do card (o elemento que contém este painel).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useMemo(
+    () => ({
+      get current() {
+        return rootRef.current?.parentElement ?? null;
+      },
+    }),
+    []
+  );
   const { showToast } = useToast();
 
   function removeOrder(order: HubsoftOrderView) {
@@ -75,7 +91,7 @@ export function HubsoftTechnicianPanel({
   const bottleneck = isBottleneck(counts);
 
   return (
-    <div className="mt-2 rounded-control border border-line bg-surface/50 px-2 py-1.5">
+    <div ref={rootRef} className="mt-2 rounded-control border border-line bg-surface/50 px-2 py-1.5">
       {ledger ? (
         <DayLedgerSummary
           status={ledger.status}
@@ -84,8 +100,8 @@ export function HubsoftTechnicianPanel({
           entries={ledger.entries}
           isToday={ledger.alert !== null || ledger.status !== 'SEM_CONFIRMACAO'}
           orders={liveOrders ?? orders}
-          pendingOpen={view === 'PENDING'}
-          onTogglePending={togglePending}
+          openView={view}
+          onToggleView={toggle}
         />
       ) : (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
@@ -101,7 +117,7 @@ export function HubsoftTechnicianPanel({
         {counts.pending > 0 && (
           <button
             type="button"
-            onClick={togglePending}
+            onClick={() => toggle('PENDING')}
             aria-expanded={view === 'PENDING'}
             title={view === 'PENDING' ? 'Ocultar a lista' : 'Ver as OS pendentes'}
             className={`tabular rounded-control border px-1 text-ink-subtle transition-colors hover:bg-white/10 ${
@@ -118,12 +134,17 @@ export function HubsoftTechnicianPanel({
           </span>
         )}
         {counts.transferred > 0 && (
-          <span
-            className="tabular rounded-control border border-line-strong bg-surface px-1.5 font-medium text-ink-muted"
-            title="OS que passaram para outro técnico. Ficam aqui como registro; uns 20 minutos depois da transferência saem da carga dele e passam a contar para quem recebeu."
+          <button
+            type="button"
+            onClick={() => toggle('TRANSFERRED')}
+            aria-expanded={view === 'TRANSFERRED'}
+            className={`tabular rounded-control border bg-surface px-1.5 font-medium text-ink-muted transition-colors hover:bg-white/10 ${
+              view === 'TRANSFERRED' ? 'border-current' : 'border-line-strong'
+            }`}
+            title="OS que passaram para outro técnico. Ficam aqui como registro; uns 20 minutos depois da transferência saem da carga dele e passam a contar para quem recebeu. Clique para ver."
           >
             ⇄ Transferidas: {counts.transferred}
-          </span>
+          </button>
         )}
       </div>
       )}
@@ -142,7 +163,16 @@ export function HubsoftTechnicianPanel({
             style={{ width: `${finishedRatio * 100}%` }}
           />
         </div>
-        <span className="tabular shrink-0 text-[10px] text-ok">
+        <button
+          type="button"
+          onClick={() => toggle('DONE')}
+          disabled={finished === 0}
+          aria-expanded={view === 'DONE'}
+          title={finished > 0 ? 'Ver as OS finalizadas' : undefined}
+          className={`tabular shrink-0 rounded-control border px-1 text-[10px] text-ok transition-colors enabled:hover:bg-white/10 disabled:cursor-default ${
+            view === 'DONE' ? 'border-current' : 'border-transparent'
+          }`}
+        >
           Finalizadas: {finished}
           {notDone > 0 && (
             <span className="text-danger" title="Finalizadas sem o serviço feito (cliente cancelou, não localizado, desistência…)">
@@ -150,7 +180,7 @@ export function HubsoftTechnicianPanel({
               ({notDone} não realizadas)
             </span>
           )}
-        </span>
+        </button>
       </div>
 
       {bottleneck && (
@@ -160,6 +190,8 @@ export function HubsoftTechnicianPanel({
       {view && (
         <OrderList
           view={view}
+          name={name}
+          anchorRef={anchorRef}
           onClose={() => onViewChange(null)}
           ledger={ledger}
           live={liveOrders ?? orders}
@@ -183,10 +215,13 @@ export function HubsoftTechnicianPanel({
 
 type RowAction = { label: string; title?: string; onClick: () => void; disabled?: boolean };
 
-/* Lista do quadro clicado: com o registro do dia, as entradas que somam no
-   quadro (bate com o número); sem ele, as OS de agora com a mesma regra. */
+/* Lista da janela ao lado do card: com o registro do dia, as entradas que
+   somam no quadro/chip clicado (bate com o número); sem ele, as OS de agora
+   com a mesma regra. */
 function OrderList({
   view,
+  name,
+  anchorRef,
   onClose,
   ledger,
   live,
@@ -195,6 +230,8 @@ function OrderList({
   actionFor,
 }: {
   view: LoadListView;
+  name?: string;
+  anchorRef: { readonly current: HTMLElement | null };
   onClose: () => void;
   ledger?: ReturnType<typeof getCellLedger>;
   live: HubsoftOrderView[];
@@ -207,19 +244,16 @@ function OrderList({
   const plain = entries ? [] : ordersForView(live, showOptional, view);
   const total = entries ? entries.length : plain.length;
   return (
-    <div className="mt-1.5">
-      <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
-        <span>
-          {VIEW_LABELS[view]}: <span className="tabular">{total}</span> OS
-        </span>
-        <button type="button" onClick={onClose} className="font-medium normal-case tracking-normal hover:text-ink">
-          Fechar
-        </button>
-      </div>
+    <OsListPopover
+      anchorRef={anchorRef}
+      onClose={onClose}
+      title={`${VIEW_LABELS[view]}: ${total} OS`}
+      subtitle={name}
+    >
       {total === 0 ? (
-        <p className="text-[10px] text-ink-subtle">Nenhuma OS.</p>
+        <p className="px-1 py-2 text-xs text-ink-subtle">Nenhuma OS.</p>
       ) : (
-        <ul className="max-h-72 space-y-1 overflow-y-auto pr-0.5">
+        <ul className="space-y-1">
           {entries
             ? entries.map((entry) => {
                 const order = liveById.get(entry.orderId);
@@ -238,6 +272,6 @@ function OrderList({
               ))}
         </ul>
       )}
-    </div>
+    </OsListPopover>
   );
 }

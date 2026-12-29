@@ -644,6 +644,7 @@ export function TechnicianCard({
           showOptional={Boolean(technician.hubsoft.showOptional)}
           view={osView}
           onViewChange={setOsView}
+          name={technician.name}
           removableFrom={
             isSupervisor && !readOnly && technician.hubsoftId ? () => [technician.hubsoftId as number] : undefined
           }

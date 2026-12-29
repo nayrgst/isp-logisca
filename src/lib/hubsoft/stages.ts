@@ -191,14 +191,20 @@ export function countDayLoad(
   return load;
 }
 
+/** O que o card lista ao clicar: as OS de um quadro (FIELD, DELIVERY…), as
+    pendentes, as finalizadas ou as transferidas. */
+export type LoadListView = LoadKind | 'PENDING' | 'DONE' | 'TRANSFERRED';
+
 /* Sem o registro do dia: as OS que somam no quadro clicado (mesma regra de
-   countDayLoad) ou as pendentes (não executada, reservada, em execução). */
-export function ordersForView<T extends Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'countsInLoad'>>(
-  orders: T[],
-  showOptional: boolean,
-  view: LoadKind | 'PENDING'
-): T[] {
+   countDayLoad), as pendentes (não executada, reservada, em execução), as
+   finalizadas ou as transferidas para outro técnico. */
+export function ordersForView<
+  T extends Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'countsInLoad' | 'transferredTo'>,
+>(orders: T[], showOptional: boolean, view: LoadListView): T[] {
   return orders.filter((order) => {
+    const shown = order.category !== 'OPTIONAL' || showOptional;
+    if (view === 'DONE') return shown && order.stage === 'FINALIZADA';
+    if (view === 'TRANSFERRED') return shown && Boolean(order.transferredTo);
     if (view === 'PENDING') {
       return (
         (order.category !== 'OPTIONAL' || showOptional) &&
