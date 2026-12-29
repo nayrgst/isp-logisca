@@ -272,6 +272,13 @@ html {
   background: transparent;
 }
 
+/* Janela flutuante das OS do card: barra bem visível (a lista pode ser longa). */
+.os-list-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: var(--color-ink-subtle) var(--color-surface);
+  scrollbar-gutter: stable;
+}
+
 /* ==========================================================================
    Acessibilidade: respeitar quem pediu menos movimento.
    Nada some — só para de se mexer.

@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 const WIDTH = 380;
 const GAP = 8;
 const MARGIN = 8;
+const MAX_HEIGHT = 600;
 
 interface Props {
   /** Card do técnico: a janela abre ao lado dele. */
@@ -36,7 +37,8 @@ export function OsListPopover({ anchorRef, title, subtitle, onClose, children }:
       : fitsLeft
         ? rect.left - GAP - width
         : Math.max(MARGIN, window.innerWidth - width - MARGIN);
-    const maxHeight = window.innerHeight - 2 * MARGIN;
+    // No máximo 70% da tela (até 600 px): lista longa rola dentro da janela.
+    const maxHeight = Math.min(MAX_HEIGHT, Math.round(window.innerHeight * 0.7), window.innerHeight - 2 * MARGIN);
     const height = Math.min(box.scrollHeight, maxHeight);
     const top = Math.min(Math.max(MARGIN, rect.top), window.innerHeight - height - MARGIN);
     setPosition((current) =>
@@ -105,7 +107,7 @@ export function OsListPopover({ anchorRef, title, subtitle, onClose, children }:
           Fechar
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">{children}</div>
+      <div className="os-list-scroll min-h-0 flex-1 overflow-y-auto p-2">{children}</div>
     </div>,
     document.body
   );
