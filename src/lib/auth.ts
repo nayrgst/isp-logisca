@@ -4,6 +4,7 @@ import type { JWT } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { assertLoginAllowed, clearLoginFailures, clientIp, recordLoginFailure } from '@/lib/loginThrottle';
 import type { Role } from '@prisma/client';
 import type { Regional } from '@/lib/regional';
 
@@ -49,12 +50,16 @@ export const authOptions: NextAuthOptions = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Senha', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         // Espaços não contam: quem cola o login/senha costuma levar um espaço
         // junto (no começo, no fim ou no meio) e o acesso era negado.
         const email = credentials?.email?.replace(/\s+/g, '');
         const password = credentials?.password?.replace(/\s+/g, '');
         if (!email || !password) return null;
+
+        // Bloqueado por excesso de tentativas: recusa antes até de conferir a senha.
+        const ip = clientIp(req?.headers);
+        await assertLoginAllowed(email, ip);
 
         // Sem diferenciar maiúsculas: o celular costuma capitalizar a 1ª letra
         // do email e o login falhava com "Email ou senha inválidos".
@@ -62,14 +67,21 @@ export const authOptions: NextAuthOptions = {
           where: { email: { equals: email, mode: 'insensitive' } },
         });
 
-        if (!user) return null;
+        if (!user) {
+          await recordLoginFailure(email, ip);
+          return null;
+        }
 
         // Senha sem espaços; se não bater, tenta como foi digitada (senha antiga
         // cadastrada com espaço no meio continua valendo).
         const isValid =
           (await bcrypt.compare(password, user.password)) ||
           (password !== credentials!.password && (await bcrypt.compare(credentials!.password, user.password)));
-        if (!isValid) return null;
+        if (!isValid) {
+          await recordLoginFailure(email, ip);
+          return null;
+        }
+        await clearLoginFailures(email);
 
         return {
           id: user.id,

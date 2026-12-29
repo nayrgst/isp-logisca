@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
+import { LOGIN_LOCKED_MESSAGE } from '@/lib/loginMessages';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -25,7 +26,7 @@ export default function LoginPage() {
     });
 
     if (result?.error || !result?.ok) {
-      setError('Email ou senha inválidos');
+      setError(result?.error === LOGIN_LOCKED_MESSAGE ? LOGIN_LOCKED_MESSAGE : 'Email ou senha inválidos');
       setLoading(false);
     } else {
       router.push(result.url ?? '/dashboard');

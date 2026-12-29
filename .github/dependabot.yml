@@ -1,0 +1,15 @@
+# Avisa (e abre PR) quando uma biblioteca do projeto tem falha de segurança
+# conhecida ou versão nova. Os PRs nunca entram sozinhos: alguém revisa.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 5
+    groups:
+      dependencias-menores:
+        update-types: [minor, patch]

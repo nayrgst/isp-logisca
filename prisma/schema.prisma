@@ -46,6 +46,18 @@ model User {
   @@map("users")
 }
 
+// Tentativas de login erradas, por email e por IP (os dois guardados só como
+// hash). Depois de muitas falhas seguidas o login fica bloqueado por um tempo.
+model LoginThrottle {
+  key         String    @id
+  failures    Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@map("login_throttles")
+}
+
 model City {
   id                 String       @id @default(cuid())
   name               String
