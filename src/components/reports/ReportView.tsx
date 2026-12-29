@@ -258,9 +258,15 @@ export function ReportView({ data, showRegional }: { data: ReportData; showRegio
     // Piores: só quem trabalhou o bastante no período para a média valer.
     const active = technicians.filter((t) => t.days >= minDays);
     const fewest = [...active].sort((a, b) => perDay(a) - perDay(b) || a.done - b.done);
-    const worstRate = [...eligible].sort(
-      (a, b) => (successRate(a.done, a.notDone) ?? 1) - (successRate(b.done, b.notDone) ?? 1) || b.notDone - a.notDone
-    );
+    // Só quem teve OS não realizada: com todos a 100%, a lista ficava com quem mais fez.
+    const worstRate = eligible
+      .filter((t) => t.notDone > 0)
+      .sort(
+        (a, b) =>
+          (successRate(a.done, a.notDone) ?? 1) - (successRate(b.done, b.notDone) ?? 1) ||
+          b.notDone - a.notDone ||
+          a.done - b.done
+      );
     const slowest = [...byTime].reverse();
     const late = technicians
       .filter((t) => t.firstStartMin !== null && t.startDays >= minDays)
@@ -419,6 +425,7 @@ export function ReportView({ data, showRegional }: { data: ReportData; showRegio
             title: 'Pior taxa de sucesso',
             note: `mínimo de ${minForRate} OS finalizadas`,
             list: highlights.worstRate,
+            empty: 'Ninguém com OS não realizada no período.',
             value: (t) => `${pct(successRate(t.done, t.notDone))} (${t.notDone} não)`,
           }}
         />
