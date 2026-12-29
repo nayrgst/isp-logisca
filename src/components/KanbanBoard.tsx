@@ -305,7 +305,7 @@ export function KanbanBoard({
     [cities, shortNames, showOptional]
   );
 
-  // "Verificar bloqueio de carga": técnicos do Hubsoft da regional na tela (sem as contas de equipe).
+  // "Verificar bloqueio de carga": técnicos CLT/TER do Hubsoft da regional na tela (sem infra, ANQ e contas de equipe).
   const blockCheck = useMemo(() => {
     const seen = new Map<string, BlockCheckTechnician>();
     const shown = cities.filter((city) => isSupervisor || isRegionalShown(city.regional));
@@ -313,6 +313,9 @@ export function KanbanBoard({
       for (const technician of city.technicians) {
         if (!technician.hubsoftId || seen.has(technician.id)) continue;
         if (/^\s*(INFRA|AREA|ÁREA|RECEP|LOJA)/i.test(technician.name) || isRegionalDesk(technician.name)) continue;
+        // Só técnicos de campo CLT/TER: infra e analistas ANQ não entram na conferência.
+        const profile = getTechnicianProfile(technician);
+        if (profile.hasInfra || profile.hasAnq || !(profile.hasClt || profile.hasTer)) continue;
         seen.set(technician.id, {
           id: technician.id,
           hubsoftId: technician.hubsoftId,
