@@ -95,14 +95,29 @@ export function BlockCheck({ technicians, regional, dayKey, todayKey }: Props) {
     setResult({ key, status: 'BUSCANDO', error: null, checked, blocks: new Map() });
     setOpen(true);
     try {
-      const ids = await startBlockCheck([...checked], `${regional} · ${formatDateKeyBR(dayKey)}`);
+      const started = await startBlockCheck([...checked], `${regional} · ${formatDateKeyBR(dayKey)}`);
+      if (started.error !== null) throw new Error(started.error);
+      const ids = started.lookupIds;
       const pending = new Set(ids);
       const found: HubsoftOpenBlock[] = [];
+      let failures = 0;
       while (pending.size > 0) {
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         if (pollRef.current !== token) return;
         for (const id of [...pending]) {
-          const lookup = await getBlockLookupResult(id);
+          // Queda rápida de conexão não derruba a verificação: tenta de novo na próxima volta.
+          const lookup = await getBlockLookupResult(id).then(
+            (value) => {
+              failures = 0;
+              return value;
+            },
+            () => {
+              failures += 1;
+              if (failures >= 8) throw new Error('Sem conexão com o servidor. Verifique de novo.');
+              return undefined;
+            }
+          );
+          if (lookup === undefined) continue;
           if (!lookup) throw new Error('A busca sumiu. Verifique de novo.');
           if (lookup.status === 'ERRO') throw new Error(lookup.error || 'O Hubsoft não respondeu. Verifique de novo.');
           if (lookup.status === 'CONCLUIDO') {
@@ -122,7 +137,10 @@ export function BlockCheck({ technicians, regional, dayKey, todayKey }: Props) {
       setResult({
         key,
         status: 'ERRO',
-        error: error instanceof Error ? error.message : 'Não foi possível verificar.',
+        error:
+          error instanceof Error && !/Minified React error|digest/i.test(error.message)
+            ? error.message
+            : 'Não foi possível verificar agora. Tente de novo em alguns segundos.',
         checked,
         blocks: new Map(),
       });

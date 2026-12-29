@@ -113,7 +113,11 @@ function createdAtBR(iso: string) {
 }
 
 function errorText(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+  // Em produção o React troca a mensagem do servidor por "Minified React error #441".
+  if (!(error instanceof Error) || /Minified React error|digest/i.test(error.message)) {
+    return `${fallback} Tente de novo em alguns segundos.`;
+  }
+  return error.message;
 }
 
 /* ---------- Conta do Hubsoft ---------- */

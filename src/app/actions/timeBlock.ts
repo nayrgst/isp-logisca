@@ -259,7 +259,26 @@ export async function requestBlockLookup(technicianHubsoftIds: number[]): Promis
 /* "Verificar bloqueio de carga" do Dashboard: a mesma busca do desbloqueio,
    para todos os técnicos da regional na tela (em lotes do tamanho máximo do
    filtro). Só lê a agenda do Hubsoft; quem compara ativo × ausente é a tela. */
-export async function startBlockCheck(technicianHubsoftIds: number[], label: string): Promise<string[]> {
+export async function startBlockCheck(
+  technicianHubsoftIds: number[],
+  label: string
+): Promise<{ lookupIds: string[]; error: null } | { lookupIds: null; error: string }> {
+  // Em produção o React esconde a mensagem de erro lançado: devolve o motivo como texto.
+  try {
+    return { lookupIds: await queueBlockCheck(technicianHubsoftIds, label), error: null };
+  } catch (error) {
+    const prismaError = error instanceof Error && error.constructor.name.startsWith('PrismaClient');
+    return {
+      lookupIds: null,
+      error:
+        error instanceof Error && !prismaError
+          ? error.message
+          : 'Sem conexão com o banco agora. Tente de novo em alguns segundos.',
+    };
+  }
+}
+
+async function queueBlockCheck(technicianHubsoftIds: number[], label: string): Promise<string[]> {
   const user = await currentUser();
   const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const ids = Array.from(
