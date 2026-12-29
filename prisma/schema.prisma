@@ -46,6 +46,31 @@ model User {
   @@map("users")
 }
 
+// Arquivo das OS finalizadas para a página Relatórios: guarda 60 dias, bem
+// mais que os 10 dias do coletor (hubsoft_orders espelha o JSON e perde a OS
+// quando o coletor a descarta). Compacto e sem dados do cliente: a
+// sincronização só grava aqui (nunca lê tudo), para não gastar a cota de rede.
+model HubsoftFinishedOrder {
+  id                   Int       @id // id_ordem_servico
+  number               String
+  typeDescription      String?
+  kind                 String // FIELD | DELIVERY | PICKUP | DOOR | CORRECTIVE (classifyLoad)
+  done                 Boolean // false: encerrada como não realizada (isNotDoneClosure)
+  closureReason        String?
+  regional             String?
+  cityName             String?
+  technicianHubsoftIds Int[]     @default([])
+  scheduledAt          DateTime?
+  startedAt            DateTime?
+  finishedAt           DateTime
+  finishedDateKey      String
+  createdAt            DateTime  @default(now())
+
+  @@index([finishedDateKey])
+  @@index([finishedAt])
+  @@map("hubsoft_finished_orders")
+}
+
 // Histórico do que cada usuário fez (só o admin vê, em /admin/historico).
 // Guarda nome/perfil/regional da hora da ação: continua legível mesmo se o
 // usuário mudar ou for apagado. Nunca guarda senha.

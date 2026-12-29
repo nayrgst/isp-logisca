@@ -26,7 +26,7 @@ import {
   type ParsedOrder,
   type ParsedTechnician,
 } from '@/lib/hubsoft/parse';
-import { ACTIVE_STAGES } from '@/lib/hubsoft/stages';
+import { ACTIVE_STAGES, classifyLoad, isNotDoneClosure } from '@/lib/hubsoft/stages';
 import { getTodayDateKey } from '@/lib/schedule';
 import { syncLoadLedger, type LedgerOrder } from '@/lib/hubsoft/loadLedger';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
@@ -620,6 +620,7 @@ async function syncOrders(
   const reschedules: Prisma.HubsoftRescheduleCreateManyInput[] = [];
   const transfers: Prisma.HubsoftTransferCreateManyInput[] = [];
   const ledgerOrders: LedgerOrder[] = [];
+  const finished: Prisma.HubsoftFinishedOrderCreateManyInput[] = [];
   let rescheduledWithoutTech = 0;
 
   for (const order of orders) {
@@ -658,6 +659,25 @@ async function syncOrders(
     if (previous && previous.contentHash === contentHash) {
       unchangedIds.push(order.id);
       continue;
+    }
+
+    // Finalizada nova ou que mudou: vai para o arquivo dos Relatórios.
+    if (order.status === 'finalizado' && order.finishedAt && order.finishedDateKey) {
+      finished.push({
+        id: order.id,
+        number: order.number,
+        typeDescription: order.typeDescription,
+        kind: classifyLoad(order.typeDescription),
+        done: !isNotDoneClosure(order.closureReason),
+        closureReason: order.closureReason,
+        regional,
+        cityName: order.cityName,
+        technicianHubsoftIds: assignedHubsoftIds,
+        scheduledAt: order.scheduledAt,
+        startedAt: order.startedAt,
+        finishedAt: order.finishedAt,
+        finishedDateKey: order.finishedDateKey,
+      });
     }
 
     const data = {
@@ -750,6 +770,7 @@ async function syncOrders(
   if (transfers.length > 0) {
     await prisma.hubsoftTransfer.createMany({ data: transfers, skipDuplicates: true });
   }
+  await archiveFinishedOrders(finished, now);
   const ledger = await syncLoadLedger(ledgerOrders, todayKey, now);
   // Histórico de reagendadas e transferidas: o mesmo período que o coletor consulta.
   const historyLimit = new Date(now.getTime() - RESCHEDULE_RETENTION_MS);
@@ -777,6 +798,21 @@ async function syncOrders(
 }
 
 const RESCHEDULE_RETENTION_MS = 15 * 24 * 60 * 60 * 1000;
+
+/** Quanto tempo as OS finalizadas ficam no arquivo dos Relatórios. */
+const FINISHED_RETENTION_DAYS = 60;
+
+async function archiveFinishedOrders(rows: Prisma.HubsoftFinishedOrderCreateManyInput[], now: Date) {
+  for (let index = 0; index < rows.length; index += 1000) {
+    const chunk = rows.slice(index, index + 1000);
+    await prisma.$transaction([
+      prisma.hubsoftFinishedOrder.deleteMany({ where: { id: { in: chunk.map((row) => row.id) } } }),
+      prisma.hubsoftFinishedOrder.createMany({ data: chunk }),
+    ]);
+  }
+  const limit = new Date(now.getTime() - FINISHED_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  await prisma.hubsoftFinishedOrder.deleteMany({ where: { finishedAt: { lt: limit } } });
+}
 
 /* ---------- Sincronização completa ---------- */
 
