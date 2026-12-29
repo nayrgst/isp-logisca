@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
 import { compareRegionals } from '@/lib/regional';
 import { isRegionalDesk } from '@/lib/hubsoft/report';
-import { KIND_LABELS, periodRange, shortDay, weekday, addDays, type Bucket, type ReportData, type ReportPeriod, type TechnicianRow } from '@/lib/reports';
+import { KIND_LABELS, periodRange, type ReportBond, type ReportGroup, shortDay, weekday, addDays, type Bucket, type ReportData, type ReportPeriod, type TechnicianRow } from '@/lib/reports';
 
 /* Relatórios de produtividade. Tudo é somado no banco (só os totais voltam):
    ler as OS de um mês inteiro a cada visita gastaria a cota de rede do Neon.
@@ -18,22 +18,56 @@ export function isTeamAccount(name: string) {
   return TEAM_ACCOUNT.test(name) || isRegionalDesk(name);
 }
 
+/* Infra: nome no Hubsoft com "-INF-" (INF-CLT, INF-SUP, INF-AEE…) ou "INFRA". */
+const INFRA_NAME = /(^|[-\s])INF(RA)?([-\s]|$)/i;
+/** Fração de retirada + liberação de porta a partir da qual o técnico é desse grupo. */
+const PICKUP_SHARE = 0.8;
+
 const TIME_FILTER = Prisma.sql`f."startedAt" IS NOT NULL AND f."finishedAt" - f."startedAt" BETWEEN interval '5 minutes' AND interval '8 hours'`;
 
 export async function loadReport(
   period: ReportPeriod,
   day: string,
   scope: RegionalScope,
-  today: string
+  today: string,
+  group: ReportGroup = 'campo',
+  bond: ReportBond = 'todos'
 ): Promise<ReportData> {
   const range = periodRange(period, day);
   // Dias do período que já passaram (semana/mês em andamento contam até hoje).
   let elapsedDays = 0;
   for (let key = range.from; key <= range.to && key <= today; key = addDays(key, 1)) elapsedDays++;
-  const technicians = await prisma.technician.findMany({
+  const scoped = await prisma.technician.findMany({
     where: { ...regionalWhere(scope), hubsoftId: { not: null } },
-    select: { hubsoftId: true, name: true, regional: true },
+    select: {
+      hubsoftId: true, name: true, regional: true, type: true, hubsoftName: true,
+      canField: true, canDelivery: true, canPickup: true, canDoorRelease: true,
+    },
   });
+
+  // Grupo de cada técnico: infra pelo nome; retirada/porta pelo que ele fez no
+  // período (80%+), ou pelo cadastro quando fez pouco; o resto é Field/Delivery.
+  const scopedIds = Prisma.sql`${scoped.map((t) => t.hubsoftId as number)}::int[]`;
+  const mix = await prisma.$queryRaw<Array<{ tid: number; total: number; pd: number }>>`
+    SELECT t.tid AS tid, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE f.kind IN ('PICKUP', 'DOOR'))::int AS pd
+    FROM hubsoft_finished_orders f CROSS JOIN LATERAL unnest(f."technicianHubsoftIds") AS t(tid)
+    WHERE f."finishedDateKey" BETWEEN ${range.from} AND ${range.to} AND t.tid = ANY(${scopedIds})
+    GROUP BY t.tid`;
+  const mixById = new Map(mix.map((row) => [Number(row.tid), row]));
+  const groupOf = (t: (typeof scoped)[number]): ReportGroup => {
+    if (INFRA_NAME.test(t.hubsoftName ?? t.name)) return 'infra';
+    const m = mixById.get(t.hubsoftId as number);
+    if (m && m.total >= 3) return m.pd / m.total >= PICKUP_SHARE ? 'retirada' : 'campo';
+    return !t.canField && !t.canDelivery && (t.canPickup || t.canDoorRelease) ? 'retirada' : 'campo';
+  };
+  const bondOk = (t: (typeof scoped)[number]) =>
+    bond === 'todos' || (bond === 'clt' ? t.type === 'CLT' : t.type === 'TER');
+  const groupCounts: Record<ReportGroup, number> = { campo: 0, retirada: 0, infra: 0 };
+  for (const t of scoped) {
+    if (bondOk(t) && mixById.has(t.hubsoftId as number) && !isTeamAccount(t.name)) groupCounts[groupOf(t)]++;
+  }
+
+  const technicians = scoped.filter((t) => bondOk(t) && groupOf(t) === group);
   const ids = technicians.map((t) => t.hubsoftId as number);
   const info = new Map(technicians.map((t) => [t.hubsoftId as number, t]));
   const idArray = Prisma.sql`${ids}::int[]`;
@@ -115,6 +149,7 @@ export async function loadReport(
         hubsoftId: Number(row.tid),
         name: tech?.name ?? `Técnico ${row.tid}`,
         regional: tech?.regional ?? '—',
+        bond: tech?.type ?? '—',
         done: row.done,
         notDone: row.notDone,
         days: row.days,
@@ -162,6 +197,9 @@ export async function loadReport(
 
   return {
     period,
+    group,
+    bond,
+    groupCounts,
     elapsedDays: Math.max(1, elapsedDays),
     from: range.from,
     to: range.to,

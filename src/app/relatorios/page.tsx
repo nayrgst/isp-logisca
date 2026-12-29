@@ -9,7 +9,15 @@ import { compareRegionals, isValidRegionalCode } from '@/lib/regional';
 import { getTodayDateKey } from '@/lib/schedule';
 import { isManagerRole } from '@/lib/session';
 import { loadReport } from '@/lib/reports.server';
-import { PERIOD_LABELS, shortDay, type ReportPeriod } from '@/lib/reports';
+import {
+  BOND_LABELS,
+  GROUP_LABELS,
+  PERIOD_LABELS,
+  shortDay,
+  type ReportBond,
+  type ReportGroup,
+  type ReportPeriod,
+} from '@/lib/reports';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +43,11 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
   const dateParam = one(params, 'data');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && dateParam <= today ? dateParam : today;
 
+  const groupParam = one(params, 'grupo');
+  const group: ReportGroup = groupParam === 'retirada' || groupParam === 'infra' ? groupParam : 'campo';
+  const bondParam = one(params, 'vinculo');
+  const bond: ReportBond = bondParam === 'clt' || bondParam === 'ter' ? bondParam : 'todos';
+
   const baseScope = getRegionalScope(user);
   const isSupervisor = user.role === 'SUPERVISOR';
   let regionalOptions: string[] = [];
@@ -46,12 +59,14 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
   const regional = !isSupervisor && regionalOptions.includes(regionalParam) ? regionalParam : '';
   const scope = regional ? narrowScope(baseScope, regional) : baseScope;
 
-  const data = await loadReport(period, day, scope, today);
+  const data = await loadReport(period, day, scope, today, group, bond);
 
-  const href = (next: Partial<{ periodo: string; data: string; regional: string }>) => {
+  const href = (next: Partial<{ periodo: string; data: string; regional: string; grupo: string; vinculo: string }>) => {
     const search = new URLSearchParams();
-    const merged = { periodo: period, data: day, regional, ...next };
+    const merged = { periodo: period, data: day, regional, grupo: group, vinculo: bond, ...next };
     if (merged.periodo !== 'dia') search.set('periodo', merged.periodo);
+    if (merged.grupo !== 'campo') search.set('grupo', merged.grupo);
+    if (merged.vinculo !== 'todos') search.set('vinculo', merged.vinculo);
     if (merged.data !== today) search.set('data', merged.data);
     if (merged.regional) search.set('regional', merged.regional);
     const text = search.toString();
@@ -71,11 +86,49 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
         <div className="mb-4">
           <h1 className="text-xl font-semibold text-ink">Relatórios</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Produtividade dos técnicos · {data.label} · {regional || (isSupervisor ? user.regional : 'todas as regionais')}
+            Produtividade dos técnicos · {GROUP_LABELS[group]}
+            {bond !== 'todos' ? ` · ${BOND_LABELS[bond]}` : ''} · {data.label} ·{' '}
+            {regional || (isSupervisor ? user.regional : 'todas as regionais')}
           </p>
         </div>
 
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <div className="flex rounded-card border border-line-strong p-0.5" role="group" aria-label="Grupo de técnicos">
+            {(Object.keys(GROUP_LABELS) as ReportGroup[]).map((key) => (
+              <Link
+                key={key}
+                href={href({ grupo: key })}
+                aria-current={key === group ? 'page' : undefined}
+                className={`rounded-control px-4 py-1.5 text-sm font-medium ${
+                  key === group ? 'bg-brand text-white' : 'text-ink-muted hover:bg-surface hover:text-ink'
+                }`}
+              >
+                {GROUP_LABELS[key]}
+                <span className={`ml-1.5 text-xs ${key === group ? 'text-white/80' : 'text-ink-subtle'}`}>
+                  {data.groupCounts[key]}
+                </span>
+              </Link>
+            ))}
+          </div>
+          <div className="flex rounded-card border border-line-strong p-0.5" role="group" aria-label="Vínculo">
+            {(Object.keys(BOND_LABELS) as ReportBond[]).map((key) => (
+              <Link
+                key={key}
+                href={href({ vinculo: key })}
+                aria-current={key === bond ? 'page' : undefined}
+                className={`rounded-control px-4 py-1.5 text-sm font-medium ${
+                  key === bond ? 'bg-brand text-white' : 'text-ink-muted hover:bg-surface hover:text-ink'
+                }`}
+              >
+                {BOND_LABELS[key]}
+              </Link>
+            ))}
+          </div>
+        </div>
+
         <form method="get" className="mb-5 flex flex-wrap items-end gap-3">
+          {group !== 'campo' && <input type="hidden" name="grupo" value={group} />}
+          {bond !== 'todos' && <input type="hidden" name="vinculo" value={bond} />}
           <div className="flex rounded-card border border-line-strong p-0.5" role="group" aria-label="Período">
             {(Object.keys(PERIOD_LABELS) as ReportPeriod[]).map((key) => (
               <Link
@@ -127,7 +180,9 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
           início ao fim da OS realizada, desconsiderando registros com menos de 5 min (OS aberta e fechada de uma vez no fim) ou mais de 8 h. Contas de equipe
           (área técnica, recepção, infra) entram nos totais, não no ranking. Início do dia: horário em que a 1ª OS do
           dia foi iniciada no Hubsoft, só em dias com 3 ou mais OS (quem só registra no fim do dia aparece como tarde). Evolução: OS realizadas por
-          dia trabalhado, comparadas com o período anterior do mesmo tamanho.
+          dia trabalhado, comparadas com o período anterior do mesmo tamanho. Grupos: Infra = nome no Hubsoft com
+          INF/INFRA; Retirada e porta = 80% ou mais das OS do período em retirada ou liberação de porta (com poucas OS,
+          vale o cadastro); o resto é Field e Delivery. Os números de cada grupo contam só os técnicos dele.
         </p>
       </main>
       <Footer />

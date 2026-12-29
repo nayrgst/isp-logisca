@@ -2,6 +2,18 @@
 
 export type ReportPeriod = 'dia' | 'semana' | 'mes';
 
+/* Grupos não se misturam no relatório: quem só faz retirada/porta ou é da
+   infra não é comparado com quem faz instalação e manutenção. */
+export type ReportGroup = 'campo' | 'retirada' | 'infra';
+export const GROUP_LABELS: Record<ReportGroup, string> = {
+  campo: 'Field e Delivery',
+  retirada: 'Retirada e porta',
+  infra: 'Infra',
+};
+
+export type ReportBond = 'todos' | 'clt' | 'ter';
+export const BOND_LABELS: Record<ReportBond, string> = { todos: 'Todos', clt: 'CLT', ter: 'Terceirizados' };
+
 export const PERIOD_LABELS: Record<ReportPeriod, string> = { dia: 'Dia', semana: 'Semana', mes: 'Mês' };
 
 export const KIND_LABELS: Record<string, string> = {
@@ -16,6 +28,8 @@ export type TechnicianRow = {
   hubsoftId: number;
   name: string;
   regional: string;
+  /** CLT ou TER. */
+  bond: string;
   done: number;
   notDone: number;
   days: number;
@@ -45,6 +59,10 @@ export type Bucket = { key: string; label: string; done: number; notDone: number
 
 export type ReportData = {
   period: ReportPeriod;
+  group: ReportGroup;
+  bond: ReportBond;
+  /** Técnicos com OS no período em cada grupo (no vínculo escolhido). */
+  groupCounts: Record<ReportGroup, number>;
   /** Dias do período até hoje (semana e mês em andamento). */
   elapsedDays: number;
   from: string;

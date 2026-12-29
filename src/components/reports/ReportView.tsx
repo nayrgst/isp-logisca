@@ -568,6 +568,7 @@ export function ReportView({ data, showRegional }: { data: ReportData; showRegio
                 <th className="py-2 pr-3 text-left font-medium uppercase tracking-wider">#</th>
                 {header('name', 'Técnico', 'text-left')}
                 <th className="py-2 pr-3 text-left font-medium uppercase tracking-wider">Regional</th>
+                <th className="py-2 pr-3 text-left font-medium uppercase tracking-wider">Vínculo</th>
                 {header('done', 'Realizadas')}
                 {header('notDone', 'Não realiz.')}
                 {header('rate', 'Taxa')}
@@ -583,6 +584,7 @@ export function ReportView({ data, showRegional }: { data: ReportData; showRegio
                   <td className="py-1.5 pr-3 text-ink-subtle">{index + 1}</td>
                   <td className="py-1.5 pr-3 text-ink">{t.name}</td>
                   <td className="py-1.5 pr-3 text-ink-muted">{t.regional}</td>
+                  <td className="py-1.5 pr-3 text-ink-muted">{t.bond === 'TER' ? 'Terceirizado' : t.bond}</td>
                   <td className="py-1.5 pr-3 text-right text-ink">{nf.format(t.done)}</td>
                   <td className="py-1.5 pr-3 text-right text-ink-muted">{nf.format(t.notDone)}</td>
                   <td className="py-1.5 pr-3 text-right text-ink-muted">{pct(successRate(t.done, t.notDone))}</td>
@@ -599,7 +601,7 @@ export function ReportView({ data, showRegional }: { data: ReportData; showRegio
               ))}
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="py-4 text-center text-ink-subtle">Nenhum técnico.</td>
+                  <td colSpan={11} className="py-4 text-center text-ink-subtle">Nenhum técnico.</td>
                 </tr>
               )}
             </tbody>
