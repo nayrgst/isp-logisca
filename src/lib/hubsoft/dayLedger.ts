@@ -169,6 +169,26 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
   return summary;
 }
 
+/** O que o card lista ao clicar: as OS de um quadro (FIELD, DELIVERY…) ou as pendentes. */
+export type LoadListView = LoadKind | 'PENDING';
+
+/* As OS que somam no quadro clicado (mesma regra de summarizeLedger, então a
+   lista bate com o número do quadro) ou, em PENDING, as do chip "Pendentes". */
+export function entriesForView(
+  ledger: TechnicianDayLedger,
+  showOptional: boolean,
+  view: LoadListView
+): LedgerEntryView[] {
+  return ledger.entries.filter((entry) => {
+    const kind = classifyLoad(entry.type);
+    const hidden = !showOptional && entry.category === 'OPTIONAL';
+    if (hidden && kind !== 'PICKUP' && kind !== 'DOOR') return false;
+    if (isUncounted(entry) || !countsForTechnician(entry, ledger.status)) return false;
+    if (view === 'PENDING') return !hidden && entry.outcome === 'PENDENTE';
+    return kind === view;
+  });
+}
+
 export const OUTCOME_LABELS: Record<LedgerOutcome, string> = {
   REALIZADA: 'Realizada',
   NAO_REALIZADA: 'Não realizada',

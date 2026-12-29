@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
 import { useNow } from '@/lib/useNow';
 import type { HubsoftOrderView, HubsoftStageKey } from '@/lib/hubsoft/stages';
@@ -19,15 +19,18 @@ interface Props {
   summary: Summary;
   entries: LedgerEntryView[];
   isToday: boolean;
-  /** OS do card (as do "Ver OS"): o histórico mostra os detalhes delas. */
+  /** OS do card: o histórico mostra os detalhes delas. */
   orders?: HubsoftOrderView[];
+  /** Lista aberta no card e como abrir/fechar a das pendentes. */
+  pendingOpen?: boolean;
+  onTogglePending?: () => void;
 }
 
 const ACTIVE_STAGES = new Set(['NAO_EXECUTADA', 'RESERVADA', 'EM_EXECUCAO']);
 
-/* A OS do histórico no formato do "Ver OS": a do card, se ainda estiver nele;
+/* A OS do histórico no formato da lista do card: a do card, se ainda estiver nele;
    senão, montada com o que o registro guardou (número, tipo, cliente, cidade). */
-function orderFromEntry(entry: LedgerEntryView, live: HubsoftOrderView | undefined): HubsoftOrderView {
+export function orderFromEntry(entry: LedgerEntryView, live: HubsoftOrderView | undefined): HubsoftOrderView {
   if (live) return live;
   const stage: HubsoftStageKey =
     entry.outcome === 'REAGENDADA' || entry.outcome === 'POSICIONADA'
@@ -83,12 +86,86 @@ const STAGE_LABELS: Record<string, string> = {
   EM_EXECUCAO: 'em execução',
 };
 
-function Chip({ label, value, tone, title }: { label: string; value: number; tone: string; title?: string }) {
+function Chip({
+  label,
+  value,
+  tone,
+  title,
+  onClick,
+  active = false,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+  title?: string;
+  onClick?: () => void;
+  active?: boolean;
+}) {
   if (value === 0) return null;
+  const className = `tabular rounded-control border px-1.5 font-medium ${tone}`;
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-expanded={active}
+        title={active ? 'Ocultar a lista' : title}
+        className={`${className} cursor-pointer transition-colors hover:bg-white/10 ${active ? 'border-current bg-white/10' : 'border-line'}`}
+      >
+        {label}: {value}
+      </button>
+    );
+  }
   return (
-    <span className={`tabular rounded-control border border-line px-1.5 font-medium ${tone}`} title={title}>
+    <span className={`${className} border-line`} title={title}>
       {label}: {value}
     </span>
+  );
+}
+
+/* Uma OS do registro do dia: detalhes da OS e, embaixo, como ela entrou e
+   terminou. Usada no histórico e nas listas dos quadros do card. */
+export function LedgerEntryRow({
+  entry,
+  live,
+  now,
+  action,
+}: {
+  entry: LedgerEntryView;
+  live: HubsoftOrderView | undefined;
+  now: number;
+  action?: ComponentProps<typeof HubsoftOrderRow>['action'];
+}) {
+  const notCounted = entry.enteredWaiting
+    ? 'entrou já aguardando agendamento'
+    : entry.overdue
+      ? `atrasada: agendada para ${entry.scheduledDay?.slice(8, 10)}/${entry.scheduledDay?.slice(5, 7)} (não conta hoje)`
+      : !entry.validated
+        ? entry.outcome === 'PENDENTE'
+          ? 'em validação'
+          : 'saiu antes de validar (não contou)'
+        : null;
+  return (
+    <HubsoftOrderRow
+      order={orderFromEntry(entry, live)}
+      now={now}
+      action={action}
+      footer={
+        <>
+          <span className="text-ink-muted">{entry.type ?? 'sem tipo'}</span>
+          {' · '}entrou {time(entry.enteredAt)}
+          {entry.atStart && ' (estava às 7h)'} ·{' '}
+          <span className={`font-medium ${OUTCOME_TONE[entry.outcome]}`}>
+            {OUTCOME_LABELS[entry.outcome]}
+            {entry.outcome === 'PENDENTE' && STAGE_LABELS[entry.stage] ? ` (${STAGE_LABELS[entry.stage]})` : ''}
+          </span>
+          {entry.outcomeAt && ` ${time(entry.outcomeAt)}`}
+          {entry.exitLabel && ` ${entry.outcome === 'REAGENDADA' ? '' : '→ '}${entry.exitLabel}`}
+          {entry.closureReason && entry.outcome !== 'PENDENTE' && ` · ${entry.closureReason}`}
+          {notCounted && <span className="block text-warn">{notCounted}</span>}
+        </>
+      }
+    />
   );
 }
 
@@ -116,7 +193,16 @@ function OpenLoadKinds({ entries }: { entries: LedgerEntryView[] }) {
 
 /* Carga do dia pelo registro do ISP: o total que esteve com o técnico (não
    diminui), como cada OS terminou, a situação dele e o histórico. */
-export function DayLedgerSummary({ status, alert, summary, entries, isToday, orders = [] }: Props) {
+export function DayLedgerSummary({
+  status,
+  alert,
+  summary,
+  entries,
+  isToday,
+  orders = [],
+  pendingOpen = false,
+  onTogglePending,
+}: Props) {
   const [showHistory, setShowHistory] = useState(false);
   const now = useNow();
   const liveById = new Map(orders.map((order) => [order.id, order]));
@@ -163,7 +249,14 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday, ord
         <Chip label="⇄ Transferidas" value={summary.transferred} tone="text-ink-muted" title="Saíram dele para outro técnico depois de contar" />
         <Chip label="Reagendadas" value={summary.rescheduled} tone="text-absent" title="O escritório mudou a data" />
         <Chip label="Finalizadas por outro" value={summary.finishedByOther} tone="text-ink-muted" />
-        <Chip label="Pendentes" value={summary.pending} tone="text-warn" title="Ainda com ele, sem finalizar" />
+        <Chip
+          label="Pendentes"
+          value={summary.pending}
+          tone="text-warn"
+          title="Ainda com ele, sem finalizar. Clique para ver as OS."
+          onClick={onTogglePending}
+          active={pendingOpen}
+        />
         <Chip
           label="Em validação"
           value={summary.validating}
@@ -202,39 +295,9 @@ export function DayLedgerSummary({ status, alert, summary, entries, isToday, ord
           </button>
           {showHistory && (
             <ul className="max-h-72 space-y-1 overflow-y-auto pr-0.5 text-[10px]">
-              {entries.map((entry) => {
-                const notCounted = entry.enteredWaiting
-                  ? 'entrou já aguardando agendamento'
-                  : entry.overdue
-                    ? `atrasada: agendada para ${entry.scheduledDay?.slice(8, 10)}/${entry.scheduledDay?.slice(5, 7)} (não conta hoje)`
-                    : !entry.validated
-                    ? entry.outcome === 'PENDENTE'
-                      ? 'em validação'
-                      : 'saiu antes de validar (não contou)'
-                    : null;
-                return (
-                  <HubsoftOrderRow
-                    key={entry.orderId}
-                    order={orderFromEntry(entry, liveById.get(entry.orderId))}
-                    now={now}
-                    footer={
-                      <>
-                        <span className="text-ink-muted">{entry.type ?? 'sem tipo'}</span>
-                        {' · '}entrou {time(entry.enteredAt)}
-                        {entry.atStart && ' (estava às 7h)'} ·{' '}
-                        <span className={`font-medium ${OUTCOME_TONE[entry.outcome]}`}>
-                          {OUTCOME_LABELS[entry.outcome]}
-                          {entry.outcome === 'PENDENTE' && STAGE_LABELS[entry.stage] ? ` (${STAGE_LABELS[entry.stage]})` : ''}
-                        </span>
-                        {entry.outcomeAt && ` ${time(entry.outcomeAt)}`}
-                        {entry.exitLabel && ` ${entry.outcome === 'REAGENDADA' ? '' : '→ '}${entry.exitLabel}`}
-                        {entry.closureReason && entry.outcome !== 'PENDENTE' && ` · ${entry.closureReason}`}
-                        {notCounted && <span className="block text-warn">{notCounted}</span>}
-                      </>
-                    }
-                  />
-                );
-              })}
+              {entries.map((entry) => (
+                <LedgerEntryRow key={entry.orderId} entry={entry} live={liveById.get(entry.orderId)} now={now} />
+              ))}
             </ul>
           )}
         </>

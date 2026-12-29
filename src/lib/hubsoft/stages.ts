@@ -191,6 +191,28 @@ export function countDayLoad(
   return load;
 }
 
+/* Sem o registro do dia: as OS que somam no quadro clicado (mesma regra de
+   countDayLoad) ou as pendentes (não executada, reservada, em execução). */
+export function ordersForView<T extends Pick<HubsoftOrderView, 'stage' | 'category' | 'type' | 'countsInLoad'>>(
+  orders: T[],
+  showOptional: boolean,
+  view: LoadKind | 'PENDING'
+): T[] {
+  return orders.filter((order) => {
+    if (view === 'PENDING') {
+      return (
+        (order.category !== 'OPTIONAL' || showOptional) &&
+        (order.stage === 'NAO_EXECUTADA' || order.stage === 'RESERVADA' || order.stage === 'EM_EXECUCAO')
+      );
+    }
+    if (order.countsInLoad === false) return false;
+    if (order.countsInLoad === undefined && order.stage === 'REAGENDADA') return false;
+    const kind = classifyLoad(order.type);
+    if (kind !== view) return false;
+    return kind !== 'FIELD' || order.category !== 'OPTIONAL' || showOptional;
+  });
+}
+
 export interface HubsoftCounts {
   pending: number;
   executing: number;

@@ -20,6 +20,9 @@ interface OSFieldProps {
   color: OSVisualKey;
   /** Valor contado pelas OS do Hubsoft: sem − / + e sem digitar. */
   autoCount?: boolean;
+  /** Quadro contado pelo Hubsoft: clicar mostra/esconde as OS dele no card. */
+  onOpen?: () => void;
+  open?: boolean;
 }
 
 export function OSField({
@@ -35,8 +38,40 @@ export function OSField({
   onStep,
   color,
   autoCount = false,
+  onOpen,
+  open = false,
 }: OSFieldProps) {
   const visual = OS_VISUALS[color];
+
+  if (autoCount && onOpen) {
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-expanded={open}
+        title={open ? `Ocultar as OS de ${label}` : `Ver as OS de ${label}`}
+        className={`@container w-full cursor-pointer rounded-control border text-left ${visual.surface} ${visual.border} px-3 py-2 transition-[box-shadow,filter] duration-150 hover:brightness-125 ${
+          open ? 'ring-2 ring-current ' + visual.text : ''
+        }`}
+      >
+        <div className="mb-1.5 flex items-center gap-1.5">
+          <span className={`h-1.5 w-1.5 rounded-full ${visual.solid}`} />
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">{label}</span>
+        </div>
+        <div className="flex items-center justify-between gap-1">
+          <span className={`tabular text-lg font-bold ${visual.text}`}>
+            <span key={value} className="inline-block animate-bump">
+              {value}
+            </span>
+            <span className="ml-1 hidden text-xs font-normal text-ink-subtle @min-[8.5rem]:inline">OS</span>
+          </span>
+          <span className="rounded border border-line px-1 text-[9px] uppercase tracking-wider text-ink-subtle">
+            {open ? 'ocultar' : 'ver'}
+          </span>
+        </div>
+      </button>
+    );
+  }
 
   return (
     // `@container`: em colunas estreitas (com barra de rolagem, ou o grid de 2
@@ -140,7 +175,15 @@ export function OperationCheckbox({
 }
 
 /** Campo CORRETIVA: em todo técnico, sempre contado pelas OS do Hubsoft. */
-export function CorrectiveField({ value }: { value: number }) {
+export function CorrectiveField({
+  value,
+  onOpen,
+  open,
+}: {
+  value: number;
+  onOpen?: () => void;
+  open?: boolean;
+}) {
   const noop = () => {};
   return (
     <OSField
@@ -155,6 +198,8 @@ export function CorrectiveField({ value }: { value: number }) {
       onStep={noop}
       color="corrective"
       autoCount
+      onOpen={onOpen}
+      open={open}
     />
   );
 }

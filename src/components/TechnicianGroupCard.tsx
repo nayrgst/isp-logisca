@@ -12,8 +12,8 @@ import {
   updateTechnicianPair,
 } from '@/app/actions/technician';
 import { getCellHubsoft, getCellLedger, getCellOperations, getOSLoad } from '@/lib/board';
-import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
-import { isBottleneck } from '@/lib/hubsoft/stages';
+import { HubsoftTechnicianPanel, type LoadListView } from '@/components/hubsoft/HubsoftTechnicianPanel';
+import { isBottleneck, mergeOrders } from '@/lib/hubsoft/stages';
 import { formatTechnicianCode, shortTechnicianName } from '@/lib/technician';
 import { getSupportRestrictionReason } from '@/lib/support';
 import { ABSENCE_REASONS, getAbsenceLabel } from '@/lib/absence';
@@ -41,6 +41,13 @@ interface Props {
   greenArea?: boolean;
 }
 
+const GROUP_BLOCK_VIEW: Partial<Record<EditableField, LoadListView>> = {
+  osField: 'FIELD',
+  osDelivery: 'DELIVERY',
+  osPickup: 'PICKUP',
+  osDoorRelease: 'DOOR',
+};
+
 export function TechnicianGroupCard({
   cell,
   isSupervisor,
@@ -54,6 +61,9 @@ export function TechnicianGroupCard({
   const [isPending, startTransition] = useTransition();
   const { showToast } = useToast();
   const [editingField, setEditingField] = useState<EditableField | null>(null);
+  // Quadro clicado (lista das OS da dupla) ou pendentes.
+  const [osView, setOsView] = useState<LoadListView | null>(null);
+  const toggleView = (next: LoadListView) => setOsView((current) => (current === next ? null : next));
   const [editingOperationsForId, setEditingOperationsForId] = useState<string | null>(null);
   const [operationsDraft, setOperationsDraft] = useState({
     canField: false,
@@ -557,9 +567,15 @@ export function TechnicianGroupCard({
             onStep={(delta) => handleStep(block.key, delta)}
             autoCount={cellHubsoft.linked && block.key !== 'osInternal'}
             color={block.visual}
+            onOpen={cellHubsoft.linked && GROUP_BLOCK_VIEW[block.key] ? () => toggleView(GROUP_BLOCK_VIEW[block.key] as LoadListView) : undefined}
+            open={osView !== null && osView === GROUP_BLOCK_VIEW[block.key]}
           />
         ))}
-        <CorrectiveField value={representative?.osCorrective ?? 0} />
+        <CorrectiveField
+          value={representative?.osCorrective ?? 0}
+          onOpen={cellHubsoft.linked ? () => toggleView('CORRECTIVE') : undefined}
+          open={osView === 'CORRECTIVE'}
+        />
       </div>
 
       {cellHubsoft.linked && (
@@ -567,6 +583,10 @@ export function TechnicianGroupCard({
           orders={cellHubsoft.orders}
           counts={cellHubsoft.counts}
           ledger={getCellLedger(cell)}
+          liveOrders={mergeOrders(cell.technicians.map((technician) => technician.hubsoft?.sourceOrders ?? technician.hubsoft?.orders))}
+          showOptional={cell.technicians.some((technician) => technician.hubsoft?.showOptional)}
+          view={osView}
+          onViewChange={setOsView}
           removableFrom={
             isSupervisor && !readOnly
               ? (order) =>

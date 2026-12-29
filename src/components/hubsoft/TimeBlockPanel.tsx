@@ -544,9 +544,9 @@ function BlockTab({
         {blocks.length === 0 ? (
           <p className="mt-4 text-sm text-ink-subtle">Nenhum pedido ainda.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 max-h-[32rem] overflow-auto">
             <table className="w-full text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-wider text-ink-subtle">
+              <thead className="sticky top-0 z-10 bg-surface text-[11px] uppercase tracking-wider text-ink-subtle">
                 <tr>
                   <th className="py-2 pr-3 font-medium">Técnico</th>
                   <th className="py-2 pr-3 font-medium">Período</th>
@@ -789,9 +789,9 @@ function UnblockTab({
         {unblocks.length === 0 ? (
           <p className="mt-4 text-sm text-ink-subtle">Nenhum desbloqueio ainda.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 max-h-[32rem] overflow-auto">
             <table className="w-full text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-wider text-ink-subtle">
+              <thead className="sticky top-0 z-10 bg-surface text-[11px] uppercase tracking-wider text-ink-subtle">
                 <tr>
                   <th className="py-2 pr-3 font-medium">Técnico</th>
                   <th className="py-2 pr-3 font-medium">Bloqueio</th>

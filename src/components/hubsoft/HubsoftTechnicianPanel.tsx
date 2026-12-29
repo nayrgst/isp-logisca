@@ -1,13 +1,25 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useTransition } from 'react';
 import { HubsoftOrderRow } from '@/components/hubsoft/HubsoftOrderRow';
 import { useToast } from '@/components/ui/Toast';
 import { removeOrderFromLoad } from '@/app/actions/hubsoftLoad';
 import { useNow } from '@/lib/useNow';
-import { isBottleneck, type HubsoftCounts, type HubsoftOrderView } from '@/lib/hubsoft/stages';
-import { DayLedgerSummary } from '@/components/hubsoft/DayLedgerSummary';
+import { isBottleneck, ordersForView, type HubsoftCounts, type HubsoftOrderView } from '@/lib/hubsoft/stages';
+import { entriesForView, type LoadListView } from '@/lib/hubsoft/dayLedger';
+import { DayLedgerSummary, LedgerEntryRow } from '@/components/hubsoft/DayLedgerSummary';
 import type { getCellLedger } from '@/lib/board';
+
+export type { LoadListView };
+
+const VIEW_LABELS: Record<LoadListView, string> = {
+  FIELD: 'Field',
+  DELIVERY: 'Delivery',
+  PICKUP: 'Retirada',
+  DOOR: 'Lib. porta',
+  CORRECTIVE: 'Corretiva',
+  PENDING: 'Pendentes',
+};
 
 interface Props {
   orders: HubsoftOrderView[];
@@ -16,13 +28,30 @@ interface Props {
   removableFrom?: (order: HubsoftOrderView) => number[];
   /** Carga do dia pelo registro do ISP (técnicos do Hubsoft). */
   ledger?: ReturnType<typeof getCellLedger>;
+  /** Todas as OS do card, inclusive retiradas/RN ocultas (detalhes das listas). */
+  liveOrders?: HubsoftOrderView[];
+  /** Retiradas/RN à mostra no quadro (sem registro do dia). */
+  showOptional?: boolean;
+  /** Lista aberta: as OS de um quadro (clicado no card) ou as pendentes. */
+  view: LoadListView | null;
+  onViewChange: (view: LoadListView | null) => void;
 }
 
 /* Bloco do Hubsoft no card do técnico (ou da dupla): carga pendente
-   detalhada, reagendadas, finalizadas com progresso e a lista de OS. */
-export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }: Props) {
-  const [expanded, setExpanded] = useState(false);
+   detalhada, reagendadas, finalizadas com progresso e a lista das OS do
+   quadro clicado (FIELD, DELIVERY…) ou das pendentes. */
+export function HubsoftTechnicianPanel({
+  orders,
+  counts,
+  removableFrom,
+  ledger,
+  liveOrders,
+  showOptional = false,
+  view,
+  onViewChange,
+}: Props) {
   const [isPending, startTransition] = useTransition();
+  const togglePending = () => onViewChange(view === 'PENDING' ? null : 'PENDING');
   const { showToast } = useToast();
 
   function removeOrder(order: HubsoftOrderView) {
@@ -54,7 +83,9 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }
           summary={ledger.summary}
           entries={ledger.entries}
           isToday={ledger.alert !== null || ledger.status !== 'SEM_CONFIRMACAO'}
-          orders={orders}
+          orders={liveOrders ?? orders}
+          pendingOpen={view === 'PENDING'}
+          onTogglePending={togglePending}
         />
       ) : (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
@@ -68,10 +99,18 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }
           Carga <span className="tabular">{counts.dayTotal}</span>
         </span>
         {counts.pending > 0 && (
-          <span className="tabular text-ink-subtle">
+          <button
+            type="button"
+            onClick={togglePending}
+            aria-expanded={view === 'PENDING'}
+            title={view === 'PENDING' ? 'Ocultar a lista' : 'Ver as OS pendentes'}
+            className={`tabular rounded-control border px-1 text-ink-subtle transition-colors hover:bg-white/10 ${
+              view === 'PENDING' ? 'border-current' : 'border-transparent'
+            }`}
+          >
             <span className="text-os-field">{counts.executing} exec</span> ·{' '}
             <span className="text-warn">{counts.reserved} res</span> · {counts.notStarted} pend.
-          </span>
+          </button>
         )}
         {counts.rescheduled > 0 && (
           <span className="tabular rounded-control border border-absent/40 bg-absent/10 px-1.5 font-medium text-absent">
@@ -118,38 +157,86 @@ export function HubsoftTechnicianPanel({ orders, counts, removableFrom, ledger }
         <p className="mt-1 text-[10px] text-warn">Carga pendente sem nenhuma OS em execução ou reservada.</p>
       )}
 
-      {orders.length > 0 && (
-        <>
-          <button
-            type="button"
-            onClick={() => setExpanded((current) => !current)}
-            aria-expanded={expanded}
-            className="mt-1 text-[10px] font-medium text-ink-subtle transition-colors hover:text-ink"
-          >
-            {expanded ? 'Ocultar OS' : `Ver OS (${orders.length})`}
-          </button>
-          {expanded && (
-            <ul className="mt-1 max-h-72 space-y-1 overflow-y-auto pr-0.5">
-              {orders.map((order) => (
-                <HubsoftOrderRow
-                  key={order.id}
-                  order={order}
-                  now={now}
-                  action={
-                    removableFrom && order.stage !== 'FINALIZADA'
-                      ? {
-                          label: 'Tirar da carga',
-                          title: 'A OS sai da carga deste técnico e vai para "OS sem técnico". A atualização do Hubsoft não traz de volta.',
-                          onClick: () => removeOrder(order),
-                          disabled: isPending,
-                        }
-                      : undefined
-                  }
-                />
+      {view && (
+        <OrderList
+          view={view}
+          onClose={() => onViewChange(null)}
+          ledger={ledger}
+          live={liveOrders ?? orders}
+          showOptional={showOptional}
+          now={now}
+          actionFor={(order) =>
+            removableFrom && order && order.stage !== 'FINALIZADA'
+              ? {
+                  label: 'Tirar da carga',
+                  title: 'A OS sai da carga deste técnico e vai para "OS sem técnico". A atualização do Hubsoft não traz de volta.',
+                  onClick: () => removeOrder(order),
+                  disabled: isPending,
+                }
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+type RowAction = { label: string; title?: string; onClick: () => void; disabled?: boolean };
+
+/* Lista do quadro clicado: com o registro do dia, as entradas que somam no
+   quadro (bate com o número); sem ele, as OS de agora com a mesma regra. */
+function OrderList({
+  view,
+  onClose,
+  ledger,
+  live,
+  showOptional,
+  now,
+  actionFor,
+}: {
+  view: LoadListView;
+  onClose: () => void;
+  ledger?: ReturnType<typeof getCellLedger>;
+  live: HubsoftOrderView[];
+  showOptional: boolean;
+  now: number;
+  actionFor: (order: HubsoftOrderView | undefined) => RowAction | undefined;
+}) {
+  const liveById = new Map(live.map((order) => [order.id, order]));
+  const entries = ledger ? entriesForView(ledger, ledger.showOptional, view) : null;
+  const plain = entries ? [] : ordersForView(live, showOptional, view);
+  const total = entries ? entries.length : plain.length;
+  return (
+    <div className="mt-1.5">
+      <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+        <span>
+          {VIEW_LABELS[view]}: <span className="tabular">{total}</span> OS
+        </span>
+        <button type="button" onClick={onClose} className="font-medium normal-case tracking-normal hover:text-ink">
+          Fechar
+        </button>
+      </div>
+      {total === 0 ? (
+        <p className="text-[10px] text-ink-subtle">Nenhuma OS.</p>
+      ) : (
+        <ul className="max-h-72 space-y-1 overflow-y-auto pr-0.5">
+          {entries
+            ? entries.map((entry) => {
+                const order = liveById.get(entry.orderId);
+                return (
+                  <LedgerEntryRow
+                    key={entry.orderId}
+                    entry={entry}
+                    live={order}
+                    now={now}
+                    action={entry.outcome === 'PENDENTE' ? actionFor(order) : undefined}
+                  />
+                );
+              })
+            : plain.map((order) => (
+                <HubsoftOrderRow key={order.id} order={order} now={now} action={actionFor(order)} />
               ))}
-            </ul>
-          )}
-        </>
+        </ul>
       )}
     </div>
   );

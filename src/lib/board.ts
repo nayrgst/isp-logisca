@@ -373,7 +373,7 @@ export function getCellLedger(cell: Pick<TechnicianCell, 'technicians'>) {
   }
   entries.sort((a, b) => a.enteredAt.localeCompare(b.enteredAt));
   const ledger: TechnicianDayLedger = { status, alert, entries };
-  return { ...ledger, summary: summarizeLedger(ledger, showOptional) };
+  return { ...ledger, showOptional, summary: summarizeLedger(ledger, showOptional) };
 }
 
 /* OS que ficaram de dias anteriores com o técnico sem ele trabalhar nelas no

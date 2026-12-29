@@ -22,7 +22,7 @@ import { ChipButton } from '@/components/ui/ChipButton';
 import { GreenAreaPicker } from '@/components/ui/GreenAreaPicker';
 import { useToast } from '@/components/ui/Toast';
 import { CorrectiveField, OperationCheckbox, OSField } from '@/components/ui/OSField';
-import { HubsoftTechnicianPanel } from '@/components/hubsoft/HubsoftTechnicianPanel';
+import { HubsoftTechnicianPanel, type LoadListView } from '@/components/hubsoft/HubsoftTechnicianPanel';
 import { getCellLedger } from '@/lib/board';
 import { isBottleneck } from '@/lib/hubsoft/stages';
 import { MoveMenu } from '@/components/ui/MoveMenu';
@@ -64,6 +64,7 @@ export function TechnicianCard({
   const [isEditingOperations, setIsEditingOperations] = useState(false);
   const [isEditingLimit, setIsEditingLimit] = useState(false);
   const [limitDraft, setLimitDraft] = useState(String(technician.osLimit));
+  const [osView, setOsView] = useState<LoadListView | null>(null);
   const [osField, setOsField] = useState(technician.osField);
   const [osDelivery, setOsDelivery] = useState(technician.osDelivery);
   const [osPickup, setOsPickup] = useState(technician.osPickup);
@@ -429,6 +430,16 @@ export function TechnicianCard({
       ? 'border-line bg-surface/60'
       : 'border-line bg-surface-raised';
 
+  // Quadro clicado (lista das OS dele no card) ou pendentes.
+  const listsOrders = Boolean(technician.hubsoft) && !embedded;
+  const toggleView = (next: LoadListView) => setOsView((current) => (current === next ? null : next));
+  const BLOCK_VIEW: Partial<Record<EditableField, LoadListView>> = {
+    osField: 'FIELD',
+    osDelivery: 'DELIVERY',
+    osPickup: 'PICKUP',
+    osDoorRelease: 'DOOR',
+  };
+
   const osBlocks = [
     technician.canField
       ? {
@@ -613,9 +624,15 @@ export function TechnicianCard({
             onStep={(delta) => handleStep(block.key, delta)}
             autoCount={Boolean(technician.hubsoft) && block.key !== 'osInternal'}
             color={block.color}
+            onOpen={listsOrders && BLOCK_VIEW[block.key] ? () => toggleView(BLOCK_VIEW[block.key] as LoadListView) : undefined}
+            open={osView !== null && osView === BLOCK_VIEW[block.key]}
           />
         ))}
-        <CorrectiveField value={technician.osCorrective ?? 0} />
+        <CorrectiveField
+          value={technician.osCorrective ?? 0}
+          onOpen={listsOrders ? () => toggleView('CORRECTIVE') : undefined}
+          open={osView === 'CORRECTIVE'}
+        />
       </div>
 
       {technician.hubsoft && !embedded && (
@@ -623,6 +640,10 @@ export function TechnicianCard({
           orders={technician.hubsoft.orders}
           counts={technician.hubsoft.counts}
           ledger={getCellLedger({ technicians: [technician] })}
+          liveOrders={technician.hubsoft.sourceOrders ?? technician.hubsoft.orders}
+          showOptional={Boolean(technician.hubsoft.showOptional)}
+          view={osView}
+          onViewChange={setOsView}
           removableFrom={
             isSupervisor && !readOnly && technician.hubsoftId ? () => [technician.hubsoftId as number] : undefined
           }
