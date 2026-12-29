@@ -256,6 +256,39 @@ export async function requestBlockLookup(technicianHubsoftIds: number[]): Promis
   return getBlockLookup(user.id, row.id);
 }
 
+/* "Verificar bloqueio de carga" do Dashboard: a mesma busca do desbloqueio,
+   para todos os técnicos da regional na tela (em lotes do tamanho máximo do
+   filtro). Só lê a agenda do Hubsoft; quem compara ativo × ausente é a tela. */
+export async function startBlockCheck(technicianHubsoftIds: number[], label: string): Promise<string[]> {
+  const user = await currentUser();
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
+  const ids = Array.from(
+    new Set((technicianHubsoftIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0))
+  );
+  if (ids.length === 0) throw new Error('Nenhum técnico do Hubsoft nesta regional.');
+  if (ids.length > MAX_TECHNICIANS_PER_REQUEST * 4) throw new Error('Escolha uma regional só no quadro.');
+  const allowed = await prisma.technician.findMany({
+    where: { hubsoftId: { in: ids }, ...regionalWhere(getRegionalScope(user)) },
+    select: { hubsoftId: true, regional: true },
+  });
+  if (allowed.length !== ids.length) throw new Error('Algum técnico não é da sua regional.');
+  const lookupIds: string[] = [];
+  for (let index = 0; index < ids.length; index += MAX_TECHNICIANS_PER_REQUEST) {
+    const row = await prisma.hubsoftBlockLookup.create({
+      data: { userId: user.id, credentialId, technicianIds: ids.slice(index, index + MAX_TECHNICIANS_PER_REQUEST) },
+    });
+    lookupIds.push(row.id);
+  }
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action: 'BLOQUEIOS_VERIFICADOS',
+    summary: `Verificou no Hubsoft os bloqueios de carga de ${ids.length} técnicos (${String(label ?? '').slice(0, 80)})`,
+    regional: Array.from(new Set(allowed.map((t) => t.regional))).join(', '),
+    hubsoftAccount: hubsoftEmail,
+  });
+  return lookupIds;
+}
+
 export async function getBlockLookupResult(id: string): Promise<BlockLookupView | null> {
   const user = await currentUser();
   return getBlockLookup(user.id, String(id ?? ''));

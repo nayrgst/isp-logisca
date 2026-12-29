@@ -44,6 +44,7 @@ interface Props {
   initialUnblocks: UnblockView[];
   initialAccount: HubsoftAccountView | null;
   todayDateKey: string;
+  initialTab?: Tab;
 }
 
 type Feedback = { text: string; tone: 'ok' | 'error' } | null;
@@ -278,12 +279,17 @@ function TechnicianPicker({
 }) {
   const [search, setSearch] = useState('');
   const visible = useMemo(() => {
-    const query = normalize(search.trim());
-    return technicians.filter(
-      (technician) =>
-        technician.regional === regional &&
-        (!query || normalize(`${technician.name} ${technician.city ?? ''}`).includes(query))
-    );
+    // Aceita uma lista colada (nomes separados por ";", "," ou linha): mostra quem bater com qualquer um.
+    const terms = search
+      .split(/[;,\n]+/)
+      .map((term) => normalize(term.trim()))
+      .filter(Boolean);
+    return technicians.filter((technician) => {
+      if (technician.regional !== regional) return false;
+      if (terms.length === 0) return true;
+      const haystack = normalize(`${technician.name} ${technician.city ?? ''}`);
+      return terms.some((term) => haystack.includes(term));
+    });
   }, [technicians, regional, search]);
 
   const toggle = (id: number) =>
@@ -323,7 +329,7 @@ function TechnicianPicker({
           <input
             id={`${idPrefix}-search`}
             className={input}
-            placeholder="Buscar por nome ou cidade"
+            placeholder="Buscar por nome ou cidade (ou cole vários nomes separados por ;)"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -854,9 +860,10 @@ export function TimeBlockPanel({
   initialUnblocks,
   initialAccount,
   todayDateKey,
+  initialTab = 'BLOQUEIO',
 }: Props) {
   const [account, setAccount] = useState(initialAccount);
-  const [tab, setTab] = useState<Tab>('BLOQUEIO');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [regional, setRegional] = useState(defaultRegional);
   const [blocks, setBlocks] = useState(initialBlocks);
   const [unblocks, setUnblocks] = useState(initialUnblocks);

@@ -10,7 +10,12 @@ import { listTimeBlocks, listTimeBlockTechnicians, listUnblocks } from '@/lib/hu
 
 export const dynamic = 'force-dynamic';
 
-export default async function TimeBlockPage() {
+export default async function TimeBlockPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ aba?: string; regional?: string }>;
+}) {
+  const params = await searchParams;
   const user = await getPageUser();
   const isSupervisor = user.role === 'SUPERVISOR';
   const scope = getRegionalScope(user);
@@ -37,7 +42,14 @@ export default async function TimeBlockPage() {
           key={connected ? 'conectado' : 'entrada'}
           technicians={technicians}
           regionals={regionals}
-          defaultRegional={regionals.includes(user.regional) ? user.regional : (regionals[0] ?? '')}
+          defaultRegional={
+            params.regional && regionals.includes(params.regional)
+              ? params.regional
+              : regionals.includes(user.regional)
+                ? user.regional
+                : (regionals[0] ?? '')
+          }
+          initialTab={params.aba === 'desbloqueio' ? 'DESBLOQUEIO' : 'BLOQUEIO'}
           initialBlocks={blocks}
           initialUnblocks={unblocks}
           initialAccount={account}

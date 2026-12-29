@@ -53,6 +53,7 @@ import { formatDateKeyBR, startsWithEveryoneAbsent } from '@/lib/schedule';
 import { useStoredState } from '@/lib/useStoredState';
 import { buildDayReport, buildDayReportText, todayDateKeyBR } from '@/lib/hubsoft/report';
 import { ReportMenu } from '@/components/hubsoft/ReportMenu';
+import { BlockCheck, type BlockCheckTechnician } from '@/components/hubsoft/BlockCheck';
 import {
   DEFAULT_REGIONAL_VIEW,
   parseRegionalSelection,
@@ -303,6 +304,30 @@ export function KanbanBoard({
       })),
     [cities, shortNames, showOptional]
   );
+
+  // "Verificar bloqueio de carga": técnicos do Hubsoft da regional na tela (sem as contas de equipe).
+  const blockCheck = useMemo(() => {
+    const seen = new Map<string, BlockCheckTechnician>();
+    const shown = cities.filter((city) => isSupervisor || isRegionalShown(city.regional));
+    for (const city of shown) {
+      for (const technician of city.technicians) {
+        if (!technician.hubsoftId || seen.has(technician.id)) continue;
+        if (/^\s*(INFRA|AREA|ÁREA|RECEP|LOJA)/i.test(technician.name) || isRegionalDesk(technician.name)) continue;
+        seen.set(technician.id, {
+          id: technician.id,
+          hubsoftId: technician.hubsoftId,
+          name: technician.name,
+          onLeave: technician.onLeave,
+          absenceLabel:
+            technician.onLeave && isAbsenceReason(technician.absenceReason)
+              ? getAbsenceLabel(technician.absenceReason)
+              : null,
+        });
+      }
+    }
+    const regionals = new Set(shown.map((city) => city.regional));
+    return { technicians: [...seen.values()], regional: regionals.size === 1 ? [...regionals][0] : null };
+  }, [cities, isRegionalShown, isSupervisor]);
 
   const supportCityByRegional = useMemo(
     () =>
@@ -1464,6 +1489,12 @@ export function KanbanBoard({
             Copiar carga
           </Button>
           <ReportMenu regionals={reportRegionals} onPick={handleCopyReport} />
+          <BlockCheck
+            technicians={blockCheck.technicians}
+            regional={blockCheck.regional}
+            dayKey={dailySchedule?.enabled ? dailySchedule.selectedDate : todayDateKeyBR()}
+            todayKey={todayDateKeyBR()}
+          />
           {isAdmin && (
             <Button
               variant="outline"
