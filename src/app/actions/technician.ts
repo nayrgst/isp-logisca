@@ -21,6 +21,8 @@ import { getSupportRestrictionReason } from '@/lib/support';
 import { isAbsenceReason } from '@/lib/absence';
 import { isGreenAreaCityName, isGreenAreaValue } from '@/lib/greenAreas';
 import { getCellOperations } from '@/lib/board';
+import { audit, cityNames, dayLabel, osLabel } from '@/lib/audit';
+import { getAbsenceLabel } from '@/lib/absence';
 import type { RegionalView } from '@/types';
 
 function getAccessibleRegionals(user: { role: string; regional: Regional }): RegionalScope {
@@ -404,6 +406,12 @@ export async function updateTechnicianAbsenceReason(technicianId: string, reason
     where: { id: technician.id },
     data: { absenceReason: normalizedReason },
   });
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'MOTIVO_AUSENCIA',
+    summary: `Motivo de ausência de ${technician.name}: ${normalizedReason ? getAbsenceLabel(normalizedReason) : 'sem motivo'}`,
+    regional: technician.regional,
+  });
 
   revalidateTechnicianViews();
 }
@@ -426,6 +434,12 @@ export async function updateTechnicianGroupAbsenceReason(
     where: { id: { in: technicians.map((member) => member.id) } },
     data: { absenceReason: normalizedReason },
   });
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'MOTIVO_AUSENCIA',
+    summary: `Motivo de ausência de ${technicians.map((m) => m.name).join(' + ')}: ${normalizedReason ? getAbsenceLabel(normalizedReason) : 'sem motivo'}`,
+    regional: technician.regional,
+  });
 
   revalidateTechnicianViews();
 }
@@ -435,7 +449,7 @@ export async function updateTechnicianAreas(technicianId: string, areas: string[
   const session = await getServerSession(authOptions);
   const user = requireSessionUser(session);
   const accessibleRegionals = getAccessibleRegionals(user);
-  await getAccessibleTechnician(technicianId, accessibleRegionals);
+  const technician = await getAccessibleTechnician(technicianId, accessibleRegionals);
 
   const normalizedAreas = Array.from(new Set(areas.filter(isGreenAreaValue)));
 
@@ -445,6 +459,12 @@ export async function updateTechnicianAreas(technicianId: string, areas: string[
   await prisma.technician.update({
     where: { id: technicianId },
     data: { areas: normalizedAreas },
+  });
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'AREAS_TECNICO',
+    summary: `Áreas de ${technician.name}: ${normalizedAreas.join(', ') || 'nenhuma'}`,
+    regional: technician.regional,
   });
 
   revalidateTechnicianViews();
@@ -469,6 +489,12 @@ export async function updateTechnicianGroupAreas(
   await prisma.technician.updateMany({
     where: { id: { in: technicians.map((member) => member.id) } },
     data: { areas: normalizedAreas },
+  });
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'AREAS_TECNICO',
+    summary: `Áreas de ${technicians.map((m) => m.name).join(' + ')}: ${normalizedAreas.join(', ') || 'nenhuma'}`,
+    regional: technician.regional,
   });
 
   revalidateTechnicianViews();
@@ -497,6 +523,7 @@ export async function persistTechnicianLayout(
     },
     select: {
       id: true,
+      name: true,
       regional: true,
       cityId: true,
       supportCityId: true,
@@ -692,6 +719,24 @@ export async function persistTechnicianLayout(
     });
   }
 
+  // Histórico: só quem mudou de lugar (cidade ou Ausentes); reordenar a
+  // coluna não entra.
+  const moved = uniqueUpdates.filter((update) => {
+    const technician = technicianMap.get(update.id)!;
+    return (technician.cityId ?? null) !== update.cityId || Boolean(technician.onLeave) !== (update.cityId === null);
+  });
+  for (const update of moved) {
+    const technician = technicianMap.get(update.id)!;
+    const from = technician.onLeave || !technician.cityId ? 'Ausentes' : cityMap.get(technician.cityId)?.name ?? '?';
+    const to = update.cityId === null ? 'Ausentes' : cityMap.get(update.cityId)?.name ?? '?';
+    await audit(user, {
+      category: 'QUADRO',
+      action: 'TECNICO_MOVIDO',
+      summary: `Moveu ${technician.name}: ${from} → ${to}${dayLabel(editableScheduleDate)}`,
+      regional: technician.regional,
+    });
+  }
+
   revalidateTechnicianViews();
 }
 
@@ -729,6 +774,7 @@ export async function updateTechnicianOS(
   }
 
   const editableScheduleDate = validateEditableScheduleDate(scheduleDate);
+  const before = (await getTechnicianPlanSnapshot(technician, scheduleDate))[field];
 
   if (editableScheduleDate && shouldUseDailySchedule(technician.regional, editableScheduleDate)) {
     await upsertTechnicianDayPlan(technician, editableScheduleDate, {
@@ -740,6 +786,13 @@ export async function updateTechnicianOS(
       data: { [field]: osValue },
     });
   }
+
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'OS_ALTERADA',
+    summary: `OS ${osLabel(field)} de ${technician.name}: ${before ?? 0} → ${osValue}${dayLabel(editableScheduleDate)}`,
+    regional: technician.regional,
+  });
 
   revalidatePath('/dashboard');
 }
@@ -784,6 +837,7 @@ export async function updateTechnicianGroupOS(
   }
 
   const editableScheduleDate = validateEditableScheduleDate(scheduleDate);
+  const before = technicians[0]?.[field] ?? 0;
 
   if (editableScheduleDate && shouldUseDailySchedule(technician.regional, editableScheduleDate)) {
     await prisma.$transaction(
@@ -815,6 +869,13 @@ export async function updateTechnicianGroupOS(
       data: { [field]: osValue },
     });
   }
+
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'OS_ALTERADA',
+    summary: `OS ${osLabel(field)} de ${technicians.map((m) => m.name).join(' + ')}: ${before} → ${osValue}${dayLabel(editableScheduleDate)}`,
+    regional: technician.regional,
+  });
 
   revalidatePath('/dashboard');
 }
@@ -877,6 +938,14 @@ export async function createTechnician(data: {
     },
   });
 
+  const placeName = finalCityId ? (await cityNames([finalCityId])).get(finalCityId) : 'Ausentes';
+  await audit(user, {
+    category: 'CADASTRO',
+    action: 'TECNICO_CRIADO',
+    summary: `Cadastrou o técnico ${normalizedName} (${placeName ?? '?'})`,
+    regional: managedRegional,
+  });
+
   revalidateTechnicianViews();
 }
 
@@ -887,6 +956,12 @@ export async function deleteTechnician(technicianId: string) {
 
   await prisma.technician.delete({ where: { id: technicianId } });
   await cleanupSharedCell(technician.sharedCellId);
+  await audit(user, {
+    category: 'CADASTRO',
+    action: 'TECNICO_APAGADO',
+    summary: `Apagou o técnico ${technician.name}`,
+    regional: technician.regional,
+  });
 
   revalidateTechnicianViews();
 }
@@ -967,6 +1042,32 @@ export async function updateTechnician(
     await cleanupSharedCell(technician.sharedCellId);
   }
 
+  const changes: string[] = [];
+  if (normalizedName !== undefined && normalizedName !== technician.name) changes.push(`nome "${technician.name}" → "${normalizedName}"`);
+  if (data.code !== undefined && (normalizedCode || '') !== (technician.code ?? '')) changes.push(`código ${technician.code ?? '-'} → ${normalizedCode || '(automático)'}`);
+  if (data.osLimit !== undefined && Math.max(1, Math.floor(Number(data.osLimit) || 1)) !== technician.osLimit) changes.push(`limite de OS ${technician.osLimit} → ${Math.max(1, Math.floor(Number(data.osLimit) || 1))}`);
+  const operationLabels: Array<[keyof typeof data & string, string]> = [
+    ['canField', 'Field'], ['canDelivery', 'Delivery'], ['canPickup', 'Retirada'], ['canDoorRelease', 'Liberação de porta'], ['canInternal', 'Interno'],
+  ];
+  for (const [key, label] of operationLabels) {
+    const next = optionalBoolean(data[key]);
+    if (next !== undefined && next !== technician[key as 'canField']) changes.push(`${label} ${next ? 'ligado' : 'desligado'}`);
+  }
+  if (targetCityChanged) {
+    const names = await cityNames([technician.cityId, resolvedCityId]);
+    const from = technician.cityId ? names.get(technician.cityId) ?? '?' : 'Ausentes';
+    const to = resolvedCityId ? names.get(resolvedCityId) ?? '?' : 'Ausentes';
+    changes.push(`lotação ${from} → ${to}`);
+  }
+  if (changes.length > 0) {
+    await audit(user, {
+      category: 'CADASTRO',
+      action: 'TECNICO_EDITADO',
+      summary: `Editou o técnico ${technician.name}: ${changes.join('; ')}`,
+      regional: technician.regional,
+    });
+  }
+
   revalidateTechnicianViews();
 }
 
@@ -992,6 +1093,12 @@ export async function updateTechnicianSupportCity(
       });
     }
 
+    await audit(user, {
+      category: 'QUADRO',
+      action: 'APOIO_REMOVIDO',
+      summary: `Tirou o apoio de ${technician.name}${dayLabel(editableScheduleDate)}`,
+      regional: technician.regional,
+    });
     revalidateTechnicianViews();
     return;
   }
@@ -1019,6 +1126,14 @@ export async function updateTechnicianSupportCity(
       data: { supportCityId },
     });
   }
+
+  const supportName = (await cityNames([supportCityId])).get(supportCityId) ?? '?';
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'APOIO_DEFINIDO',
+    summary: `Colocou ${technician.name} de apoio em ${supportName}${dayLabel(editableScheduleDate)}`,
+    regional: technician.regional,
+  });
 
   revalidateTechnicianViews();
 }
@@ -1052,6 +1167,12 @@ export async function updateTechnicianPair(
     } else {
       await cleanupSharedCell(previousSharedCellId);
     }
+    await audit(user, {
+      category: 'QUADRO',
+      action: 'DUPLA_DESFEITA',
+      summary: `Desfez a dupla de ${technician.name}${dayLabel(editableScheduleDate)}`,
+      regional: technician.regional,
+    });
     revalidateTechnicianViews();
     return;
   }
@@ -1137,6 +1258,13 @@ export async function updateTechnicianPair(
     }
   }
 
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'DUPLA_FORMADA',
+    summary: `Formou a dupla ${technician.name} + ${partner.name}${dayLabel(editableScheduleDate)}`,
+    regional: technician.regional,
+  });
+
   revalidateTechnicianViews();
 }
 
@@ -1184,6 +1312,12 @@ export async function updateTechnicianGroupSupportCity(
       });
     }
 
+    await audit(user, {
+      category: 'QUADRO',
+      action: 'APOIO_REMOVIDO',
+      summary: `Tirou o apoio de ${technicians.map((m) => m.name).join(' + ')}${dayLabel(editableScheduleDate)}`,
+      regional: technician.regional,
+    });
     revalidateTechnicianViews();
     return;
   }
@@ -1230,6 +1364,14 @@ export async function updateTechnicianGroupSupportCity(
       data: { supportCityId },
     });
   }
+
+  const groupSupportName = (await cityNames([supportCityId])).get(supportCityId) ?? '?';
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'APOIO_DEFINIDO',
+    summary: `Colocou ${technicians.map((m) => m.name).join(' + ')} de apoio em ${groupSupportName}${dayLabel(editableScheduleDate)}`,
+    regional: technician.regional,
+  });
 
   revalidateTechnicianViews();
 }
@@ -1286,6 +1428,13 @@ export async function resetDailyOS(
     });
   }
 
+  await audit(user, {
+    category: 'QUADRO',
+    action: 'OS_ZERADAS',
+    summary: `Zerou as OS do dia de todos os técnicos${dayLabel(editableScheduleDate)}`,
+    regional: accessibleRegionals === 'ALL' ? 'Todas' : accessibleRegionals.join(', '),
+  });
+
   revalidateTechnicianViews();
 }
 
@@ -1295,7 +1444,7 @@ export async function updateTechnicianCode(technicianId: string, code: string) {
   const accessibleRegionals = getAccessibleRegionals(user);
   const normalizedCode = code.trim();
 
-  await getAccessibleTechnician(technicianId, accessibleRegionals);
+  const technician = await getAccessibleTechnician(technicianId, accessibleRegionals);
 
   await prisma.technician.update({
     where: { id: technicianId },
@@ -1303,6 +1452,15 @@ export async function updateTechnicianCode(technicianId: string, code: string) {
       code: normalizedCode || createInternalTechnicianCode(),
     },
   });
+
+  if ((technician.code ?? '') !== normalizedCode) {
+    await audit(user, {
+      category: 'CADASTRO',
+      action: 'CODIGO_TECNICO',
+      summary: `Código de ${technician.name}: ${technician.code ?? '-'} → ${normalizedCode || '(automático)'}`,
+      regional: technician.regional,
+    });
+  }
 
   revalidateTechnicianViews();
 }
@@ -1321,7 +1479,7 @@ export async function transferTechnicians(technicianIds: string[], cityId: strin
   const [technicians, city] = await Promise.all([
     prisma.technician.findMany({
       where: { id: { in: ids }, ...regionalWhere(getAccessibleRegionals(user)) },
-      select: { id: true, sharedCellId: true },
+      select: { id: true, sharedCellId: true, name: true, regional: true },
     }),
     prisma.city.findUnique({ where: { id: cityId }, select: { id: true, name: true, regional: true } }),
   ]);
@@ -1367,6 +1525,13 @@ export async function transferTechnicians(technicianIds: string[], cityId: strin
       })
     ),
   ]);
+
+  await audit(user, {
+    category: 'CADASTRO',
+    action: 'TECNICO_TRANSFERIDO',
+    summary: `Transferiu ${technicians.map((t) => `${t.name} (${t.regional})`).join(', ')} para ${city.name} (${city.regional})`,
+    regional: Array.from(new Set([...technicians.map((t) => t.regional), city.regional])).join(', '),
+  });
 
   revalidateTechnicianViews();
   return { regional: city.regional, cityName: city.name };

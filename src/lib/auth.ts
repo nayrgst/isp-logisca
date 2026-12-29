@@ -4,7 +4,8 @@ import type { JWT } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
-import { assertLoginAllowed, clearLoginFailures, clientIp, recordLoginFailure } from '@/lib/loginThrottle';
+import { assertLoginAllowed, clearLoginFailures, clientIp, LoginLockedError, recordLoginFailure } from '@/lib/loginThrottle';
+import { audit } from '@/lib/audit';
 import type { Role } from '@prisma/client';
 import type { Regional } from '@/lib/regional';
 
@@ -59,7 +60,17 @@ export const authOptions: NextAuthOptions = {
 
         // Bloqueado por excesso de tentativas: recusa antes até de conferir a senha.
         const ip = clientIp(req?.headers);
-        await assertLoginAllowed(email, ip);
+        try {
+          await assertLoginAllowed(email, ip);
+        } catch (error) {
+          if (error instanceof LoginLockedError) {
+            await audit(
+              { name: 'Desconhecido', email: email.includes('@') ? email.slice(0, 120) : null },
+              { category: 'LOGIN', action: 'LOGIN_RECUSADO_BLOQUEIO', summary: 'Tentou entrar com o login bloqueado por excesso de tentativas', ip }
+            );
+          }
+          throw error;
+        }
 
         // Sem diferenciar maiúsculas: o celular costuma capitalizar a 1ª letra
         // do email e o login falhava com "Email ou senha inválidos".
@@ -68,9 +79,21 @@ export const authOptions: NextAuthOptions = {
         });
 
         if (!user) {
-          await recordLoginFailure(email, ip);
+          const locked = await recordLoginFailure(email, ip);
+          // Só guarda o que foi digitado se parecer email: senha colada no
+          // campo errado não pode parar no histórico.
+          await audit(
+            { name: 'Desconhecido', email: email.includes('@') ? email.slice(0, 120) : null },
+            {
+              category: 'LOGIN',
+              action: 'LOGIN_EMAIL_DESCONHECIDO',
+              summary: `Tentou entrar com um email que não existe${locked ? ' (login bloqueado por 15 min)' : ''}`,
+              ip,
+            }
+          );
           return null;
         }
+        const actor = { id: user.id, name: user.name, email: user.email, role: user.role };
 
         // Senha sem espaços; se não bater, tenta como foi digitada (senha antiga
         // cadastrada com espaço no meio continua valendo).
@@ -78,10 +101,18 @@ export const authOptions: NextAuthOptions = {
           (await bcrypt.compare(password, user.password)) ||
           (password !== credentials!.password && (await bcrypt.compare(credentials!.password, user.password)));
         if (!isValid) {
-          await recordLoginFailure(email, ip);
+          const locked = await recordLoginFailure(email, ip);
+          await audit(actor, {
+            category: 'LOGIN',
+            action: locked ? 'LOGIN_BLOQUEADO' : 'LOGIN_SENHA_ERRADA',
+            summary: locked ? 'Errou a senha várias vezes: login bloqueado por 15 min' : 'Errou a senha',
+            regional: user.regional,
+            ip,
+          });
           return null;
         }
         await clearLoginFailures(email);
+        await audit(actor, { category: 'LOGIN', action: 'LOGIN_OK', summary: 'Entrou no sistema', regional: user.regional, ip });
 
         return {
           id: user.id,

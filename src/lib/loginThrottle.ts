@@ -48,8 +48,10 @@ export async function assertLoginAllowed(email: string, ip: string | null) {
   }
 }
 
-export async function recordLoginFailure(email: string, ip: string | null) {
+/** Registra a falha; devolve true se este erro acabou de bloquear o email ou o IP. */
+export async function recordLoginFailure(email: string, ip: string | null): Promise<boolean> {
   const now = new Date();
+  let lockedNow = false;
   for (const { key, max } of keysOf(email, ip)) {
     try {
       const row = await prisma.loginThrottle.findUnique({ where: { key } });
@@ -62,12 +64,14 @@ export async function recordLoginFailure(email: string, ip: string | null) {
       };
       await prisma.loginThrottle.upsert({ where: { key }, create: { key, ...data }, update: data });
       if (failures === max) {
+        lockedNow = true;
         console.warn(`[login] Bloqueio de ${LOCK_MS / 60000} min após ${max} falhas (${key.slice(0, 5)}…)`);
       }
     } catch (error) {
       console.error('[login] Falha ao registrar tentativa:', error instanceof Error ? error.message : error);
     }
   }
+  return lockedNow;
 }
 
 /** Login certo zera o contador do email (o do IP segue, pois pode ser compartilhado). */

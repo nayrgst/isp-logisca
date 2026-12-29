@@ -7,6 +7,7 @@ import { isValidRegionalCode, type Regional } from '@/lib/regional';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { requireSessionUser } from '@/lib/session';
+import { audit } from '@/lib/audit';
 import { getCurrentMonthRange, isValidDateKey } from '@/lib/schedule';
 import { AGENT_VALUES, type ClosureCounts, type MonthlyClosureSummary } from '@/lib/closure';
 
@@ -47,7 +48,7 @@ export async function registerClosure(input: {
   osNumber?: string;
 }): Promise<MonthlyClosureSummary> {
   const session = await getServerSession(authOptions);
-  requireSessionUser(session);
+  const user = requireSessionUser(session);
 
   if (!AGENT_VALUES.includes(input.agent)) {
     throw new Error('Agente inválido');
@@ -79,6 +80,13 @@ export async function registerClosure(input: {
       clientName,
       osNumber,
     },
+  });
+  await audit(user, {
+    category: 'ENCERRAMENTO',
+    action: 'ENCERRAMENTO_REGISTRADO',
+    summary: `Registrou encerramento (${input.agent})${osNumber ? ` da OS ${osNumber}` : ''}${clientName ? ` — cliente ${clientName}` : ''}`,
+    regional: input.regional,
+    details: { agent: input.agent, closureDate: input.closureDate, clientCode, osNumber },
   });
 
   revalidatePath('/encerramento-os');

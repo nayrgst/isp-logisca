@@ -9,6 +9,7 @@ import { requireSessionUser, requireSupervisor } from '@/lib/session';
 import { isValidRegionalCode } from '@/lib/regional';
 import { isHubsoftFileAvailable, resetToHubsoft } from '@/lib/hubsoftSync';
 import { loadRegionalDeskOrders } from '@/lib/hubsoft/regionalDesk.server';
+import { audit, technicianNamesByHubsoftId } from '@/lib/audit';
 
 /* Tirar uma OS do Hubsoft da carga de um técnico (ou dos dois de uma dupla) e
    devolver. Só supervisor (na regional dele) e admin. A marca fica no banco:
@@ -29,19 +30,39 @@ async function checkAccess(orderId: number, technicianHubsoftIds: number[]) {
 
   const technicians = await prisma.technician.findMany({
     where: { hubsoftId: { in: ids }, ...regionalWhere(getRegionalScope(user)) },
-    select: { hubsoftId: true },
+    select: { hubsoftId: true, regional: true },
   });
   if (technicians.length !== ids.length) {
     throw new Error('Técnico fora da sua regional');
   }
-  const order = await prisma.hubsoftOrder.findUnique({ where: { id: orderId }, select: { id: true } });
+  const order = await prisma.hubsoftOrder.findUnique({
+    where: { id: orderId },
+    select: { id: true, number: true, typeDescription: true, clientName: true },
+  });
   if (!order) throw new Error('OS não encontrada');
 
-  return { user, ids };
+  return { user, ids, order, regional: Array.from(new Set(technicians.map((t) => t.regional))).join(', ') };
+}
+
+async function auditLoad(
+  access: Awaited<ReturnType<typeof checkAccess>>,
+  action: string,
+  verb: string
+) {
+  const { user, ids, order, regional } = access;
+  const names = await technicianNamesByHubsoftId(ids);
+  await audit(user, {
+    category: 'CARGA',
+    action,
+    summary: `${verb} a OS ${order.number}${order.typeDescription ? ` (${order.typeDescription})` : ''} ${action === 'OS_TIRADA_DA_CARGA' ? 'da carga de' : 'para a carga de'} ${names}`,
+    regional,
+    details: { orderId: order.id, number: order.number, clientName: order.clientName, technicianHubsoftIds: ids },
+  });
 }
 
 export async function removeOrderFromLoad(orderId: number, technicianHubsoftIds: number[]) {
-  const { user, ids } = await checkAccess(orderId, technicianHubsoftIds);
+  const access = await checkAccess(orderId, technicianHubsoftIds);
+  const { user, ids } = access;
 
   await prisma.$transaction(
     ids.map((technicianHubsoftId) =>
@@ -52,16 +73,19 @@ export async function removeOrderFromLoad(orderId: number, technicianHubsoftIds:
       })
     )
   );
+  await auditLoad(access, 'OS_TIRADA_DA_CARGA', 'Tirou');
 
   revalidatePath('/dashboard');
 }
 
 export async function restoreOrderToLoad(orderId: number, technicianHubsoftIds: number[]) {
-  const { ids } = await checkAccess(orderId, technicianHubsoftIds);
+  const access = await checkAccess(orderId, technicianHubsoftIds);
+  const { ids } = access;
 
   await prisma.hubsoftLoadRemoval.deleteMany({
     where: { orderId, technicianHubsoftId: { in: ids } },
   });
+  await auditLoad(access, 'OS_DEVOLVIDA_A_CARGA', 'Devolveu');
 
   revalidatePath('/dashboard');
 }
@@ -79,6 +103,13 @@ export async function restoreBoardFromHubsoft(regionals: string[]) {
   }
 
   const result = await resetToHubsoft(list.length > 0 ? list : 'ALL');
+  await audit(user, {
+    category: 'ADMIN',
+    action: 'QUADRO_RESTAURADO_HUBSOFT',
+    summary: `Restaurou o quadro pelo Hubsoft (${list.length > 0 ? list.join(', ') : 'todas as regionais'})`,
+    regional: list.length > 0 ? list.join(', ') : 'Todas',
+    details: { technicians: result.reset.technicians, removals: result.reset.removals, dayPlans: result.reset.dayPlans },
+  });
   revalidatePath('/dashboard');
   revalidatePath('/admin');
   return {

@@ -25,6 +25,7 @@ import {
   newCredentialId,
 } from '@/lib/hubsoft/hubsoftDevice.server';
 import { HUBSOFT_CREDENTIAL_PUBLIC_KEY } from '@/lib/hubsoft/credentialKey';
+import { audit, dayLabel } from '@/lib/audit';
 
 /* Página "Bloqueio de carga": supervisor (na regional dele), admin e
    operacional. Cada computador (navegador) conecta a própria conta do Hubsoft,
@@ -38,11 +39,26 @@ async function currentUser() {
 
 /** Conta do Hubsoft conectada neste navegador; devolve o id dela. */
 async function requireConnectedAccount(user: AppSessionUser): Promise<string> {
+  return (await requireConnectedAccountInfo(user)).id;
+}
+
+/** Igual, com o usuário do Hubsoft (vai para o histórico de auditoria). */
+async function requireConnectedAccountInfo(user: AppSessionUser): Promise<{ id: string; hubsoftEmail: string }> {
   const account = await getDeviceCredential(user.id);
   if (account?.status !== 'OK') {
     throw new Error('Entre com sua conta do Hubsoft neste computador para continuar.');
   }
-  return account.id;
+  return { id: account.id, hubsoftEmail: account.hubsoftEmail };
+}
+
+/** Conta do Hubsoft deste navegador, se houver (para o histórico). */
+async function deviceHubsoftEmail(user: AppSessionUser): Promise<string | null> {
+  return (await getDeviceCredential(user.id).catch(() => null))?.hubsoftEmail ?? null;
+}
+
+function blockPeriod(block: { startDate: string; startTime: string; endDate: string; endTime: string }) {
+  const fmt = (date: string) => dayLabel(date).replace(/^ \(dia |\)$/g, '') || date;
+  return `${fmt(block.startDate)} ${block.startTime} até ${fmt(block.endDate)} ${block.endTime}`;
 }
 
 export async function getTimeBlocks(): Promise<TimeBlockView[]> {
@@ -82,6 +98,13 @@ export async function saveMyHubsoftAccount(email: string, password: string): Pro
       data: { id, userId: user.id, hubsoftEmail, passwordEnc, status: 'VERIFICANDO' },
     });
   }
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action: 'CONTA_HUBSOFT_CONECTADA',
+    summary: `Conectou a conta do Hubsoft "${hubsoftEmail}" neste computador`,
+    hubsoftAccount: hubsoftEmail,
+    regional: user.regional,
+  });
   return getDeviceAccount(user.id);
 }
 
@@ -89,14 +112,24 @@ export async function saveMyHubsoftAccount(email: string, password: string): Pro
 export async function removeMyHubsoftAccount(): Promise<null> {
   const user = await currentUser();
   const id = await currentCredentialId();
+  const hubsoftAccount = await deviceHubsoftEmail(user);
   if (id) await prisma.hubsoftDeviceCredential.deleteMany({ where: { id, userId: user.id } });
   await clearCredentialCookie();
+  if (hubsoftAccount) {
+    await audit(user, {
+      category: 'BLOQUEIO',
+      action: 'CONTA_HUBSOFT_DESCONECTADA',
+      summary: `Desconectou a conta do Hubsoft "${hubsoftAccount}" deste computador`,
+      hubsoftAccount,
+      regional: user.regional,
+    });
+  }
   return null;
 }
 
 export async function createTimeBlocks(raw: TimeBlockInput): Promise<TimeBlockView[]> {
   const user = await currentUser();
-  const credentialId = await requireConnectedAccount(user);
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const input: TimeBlockInput = {
     technicianHubsoftIds: Array.from(
       new Set((raw.technicianHubsoftIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0))
@@ -137,6 +170,15 @@ export async function createTimeBlocks(raw: TimeBlockInput): Promise<TimeBlockVi
       createdByName: user.name,
     })),
   });
+  const regionals = Array.from(new Set(technicians.map((technician) => technician.regional)));
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action: 'BLOQUEIO_PEDIDO',
+    summary: `Pediu bloqueio de carga de ${technicians.map((t) => t.name).join(', ')}: ${blockPeriod(input)} — "${input.description}"`,
+    regional: regionals.join(', '),
+    hubsoftAccount: hubsoftEmail,
+    details: { batchId, technicians: technicians.map((t) => t.name), ...input },
+  });
   return listTimeBlocks(scope);
 }
 
@@ -154,9 +196,22 @@ async function changeStatus(id: string, change: Change) {
   return { user, scope };
 }
 
+async function auditBlock(user: AppSessionUser, id: string, action: string, text: string, hubsoftAccount: string | null) {
+  const block = await prisma.hubsoftTimeBlock.findUnique({ where: { id } }).catch(() => null);
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action,
+    summary: block ? `${text} de ${block.technicianName}: ${blockPeriod(block)} — "${block.description}"` : text,
+    regional: block?.regional,
+    hubsoftAccount,
+    details: block ? { timeBlockId: id, hubsoftBlockId: block.hubsoftBlockId } : { timeBlockId: id },
+  });
+}
+
 /** Tira da fila um pedido que ainda não foi executado. */
 export async function cancelTimeBlock(id: string) {
-  const { scope } = await changeStatus(id, { from: 'PENDENTE', data: { status: 'CANCELADO' } });
+  const { user, scope } = await changeStatus(id, { from: 'PENDENTE', data: { status: 'CANCELADO' } });
+  await auditBlock(user, id, 'BLOQUEIO_CANCELADO', 'Cancelou o pedido de bloqueio de carga', await deviceHubsoftEmail(user));
   return listTimeBlocks(scope);
 }
 
@@ -168,6 +223,7 @@ export async function retryTimeBlock(id: string) {
     needsAccount: true,
     data: { status: 'PENDENTE', error: null, executorId: user.id },
   });
+  await auditBlock(user, id, 'BLOQUEIO_REPETIDO', 'Pediu de novo o bloqueio de carga que deu erro', await deviceHubsoftEmail(user));
   return listTimeBlocks(scope);
 }
 
@@ -180,7 +236,7 @@ export async function getUnblocks(): Promise<UnblockView[]> {
 /** Busca na agenda do Hubsoft os bloqueios em aberto dos técnicos escolhidos. */
 export async function requestBlockLookup(technicianHubsoftIds: number[]): Promise<BlockLookupView | null> {
   const user = await currentUser();
-  const credentialId = await requireConnectedAccount(user);
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const ids = Array.from(new Set((technicianHubsoftIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0)));
   if (ids.length === 0) throw new Error('Selecione pelo menos um técnico.');
   if (ids.length > MAX_TECHNICIANS_PER_REQUEST) throw new Error(`Selecione no máximo ${MAX_TECHNICIANS_PER_REQUEST} técnicos.`);
@@ -189,6 +245,14 @@ export async function requestBlockLookup(technicianHubsoftIds: number[]): Promis
   });
   if (allowed !== ids.length) throw new Error('Algum técnico selecionado não é da sua regional.');
   const row = await prisma.hubsoftBlockLookup.create({ data: { userId: user.id, credentialId, technicianIds: ids } });
+  const names = await prisma.technician.findMany({ where: { hubsoftId: { in: ids } }, select: { name: true, regional: true } });
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action: 'BLOQUEIOS_BUSCADOS',
+    summary: `Buscou no Hubsoft os bloqueios de ${names.map((t) => t.name).join(', ')}`,
+    regional: Array.from(new Set(names.map((t) => t.regional))).join(', '),
+    hubsoftAccount: hubsoftEmail,
+  });
   return getBlockLookup(user.id, row.id);
 }
 
@@ -200,7 +264,7 @@ export async function getBlockLookupResult(id: string): Promise<BlockLookupView 
 /** Põe na fila o desbloqueio dos bloqueios escolhidos da busca. */
 export async function requestUnblocks(lookupId: string, hubsoftBlockIds: number[]): Promise<UnblockView[]> {
   const user = await currentUser();
-  const credentialId = await requireConnectedAccount(user);
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const lookup = await getBlockLookup(user.id, String(lookupId ?? ''));
   if (!lookup || lookup.status !== 'CONCLUIDO') throw new Error('Busque os bloqueios de novo.');
   const wanted = new Set((hubsoftBlockIds ?? []).map(Number));
@@ -235,6 +299,14 @@ export async function requestUnblocks(lookupId: string, hubsoftBlockIds: number[
   if (data.length === 0) throw new Error('Os bloqueios escolhidos não são da sua regional.');
   await prisma.hubsoftUnblockRequest.createMany({ data });
   await markTimeBlocks(data.map((item) => item.hubsoftBlockId), user, 'DESBLOQUEIO_PENDENTE');
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action: 'DESBLOQUEIO_PEDIDO',
+    summary: `Pediu desbloqueio de carga: ${data.map((item) => `${item.technicianName} (${item.startAt} até ${item.endAt}${item.description ? ` — "${item.description}"` : ''})`).join('; ')}`,
+    regional: Array.from(new Set(data.map((item) => item.regional))).join(', '),
+    hubsoftAccount: hubsoftEmail,
+    details: { hubsoftBlockIds: data.map((item) => item.hubsoftBlockId) },
+  });
   return listUnblocks(scope);
 }
 
@@ -248,7 +320,7 @@ async function markTimeBlocks(hubsoftBlockIds: number[], user: AppSessionUser, s
 /** "Desbloquear" num bloqueio feito pelo ISP (aba Bloqueio de carga). */
 export async function unblockTimeBlock(id: string): Promise<TimeBlockView[]> {
   const user = await currentUser();
-  const credentialId = await requireConnectedAccount(user);
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const scope = getRegionalScope(user);
   const block = await prisma.hubsoftTimeBlock.findFirst({
     where: { id, status: { in: ['CONCLUIDO', 'ERRO_DESBLOQUEIO'] }, hubsoftBlockId: { not: null }, ...regionalWhere(scope) },
@@ -270,7 +342,25 @@ export async function unblockTimeBlock(id: string): Promise<TimeBlockView[]> {
     },
   });
   await markTimeBlocks([block.hubsoftBlockId], user, 'DESBLOQUEIO_PENDENTE');
+  await auditBlock(user, block.id, 'DESBLOQUEIO_PEDIDO', 'Pediu desbloqueio de carga', hubsoftEmail);
   return listTimeBlocks(scope);
+}
+
+async function auditUnblock(
+  user: AppSessionUser,
+  row: { id: string; hubsoftBlockId: number; technicianName: string; regional: string; startAt: string; endAt: string; description: string | null },
+  action: string,
+  text: string,
+  hubsoftAccount: string | null
+) {
+  await audit(user, {
+    category: 'BLOQUEIO',
+    action,
+    summary: `${text} de ${row.technicianName} (${row.startAt} até ${row.endAt}${row.description ? ` — "${row.description}"` : ''})`,
+    regional: row.regional,
+    hubsoftAccount,
+    details: { unblockRequestId: row.id, hubsoftBlockId: row.hubsoftBlockId },
+  });
 }
 
 /** Tira da fila um desbloqueio que ainda não foi feito. */
@@ -284,20 +374,24 @@ export async function cancelUnblockRequest(id: string): Promise<UnblockView[]> {
     where: { hubsoftBlockId: row.hubsoftBlockId, status: 'DESBLOQUEIO_PENDENTE' },
     data: { status: 'CONCLUIDO', unblockedById: null, unblockedByName: null, unblockRequestedAt: null },
   });
+  await auditUnblock(user, row, 'DESBLOQUEIO_CANCELADO', 'Cancelou o pedido de desbloqueio', await deviceHubsoftEmail(user));
   return listUnblocks(scope);
 }
 
 /** Tenta de novo um desbloqueio que deu erro, com a conta de quem clicou. */
 export async function retryUnblockRequest(id: string): Promise<UnblockView[]> {
   const user = await currentUser();
-  const credentialId = await requireConnectedAccount(user);
+  const { id: credentialId, hubsoftEmail } = await requireConnectedAccountInfo(user);
   const scope = getRegionalScope(user);
   const result = await prisma.hubsoftUnblockRequest.updateMany({
     where: { id, status: 'ERRO', ...regionalWhere(scope) },
     data: { status: 'PENDENTE', error: null, requestedById: user.id, requestedByName: user.name, credentialId },
   });
   if (result.count === 0) throw new Error('O pedido mudou de situação. Atualize a lista.');
-  const row = await prisma.hubsoftUnblockRequest.findUnique({ where: { id }, select: { hubsoftBlockId: true } });
-  if (row) await markTimeBlocks([row.hubsoftBlockId], user, 'DESBLOQUEIO_PENDENTE');
+  const row = await prisma.hubsoftUnblockRequest.findUnique({ where: { id } });
+  if (row) {
+    await markTimeBlocks([row.hubsoftBlockId], user, 'DESBLOQUEIO_PENDENTE');
+    await auditUnblock(user, row, 'DESBLOQUEIO_REPETIDO', 'Pediu de novo o desbloqueio que deu erro', hubsoftEmail);
+  }
   return listUnblocks(scope);
 }

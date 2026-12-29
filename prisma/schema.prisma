@@ -46,6 +46,31 @@ model User {
   @@map("users")
 }
 
+// Histórico do que cada usuário fez (só o admin vê, em /admin/historico).
+// Guarda nome/perfil/regional da hora da ação: continua legível mesmo se o
+// usuário mudar ou for apagado. Nunca guarda senha.
+model AuditLog {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  userId    String?
+  userName  String
+  userEmail String?
+  userRole  String?
+  category  String // QUADRO | CADASTRO | CARGA | BLOQUEIO | ENCERRAMENTO | LOGIN | ADMIN
+  action    String // código curto da ação (ex.: MOVER_TECNICO)
+  summary   String // o que foi feito, em português
+  regional  String? // regional afetada
+  // Bloqueio/desbloqueio: conta do Hubsoft conectada no computador de quem pediu.
+  hubsoftAccount String?
+  ip        String?
+  details   Json?
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([category, createdAt])
+  @@map("audit_logs")
+}
+
 // Tentativas de login erradas, por email e por IP (os dois guardados só como
 // hash). Depois de muitas falhas seguidas o login fica bloqueado por um tempo.
 model LoginThrottle {

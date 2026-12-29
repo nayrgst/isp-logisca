@@ -19,6 +19,7 @@ const NAV_ITEMS = [
   { href: '/encerramento-os', label: 'Central de Textos', supervisorOnly: false },
   { href: '/bloqueio-carga', label: 'Bloqueio de carga', supervisorOnly: false },
   { href: '/admin', label: 'Administração', supervisorOnly: true },
+  { href: '/admin/historico', label: 'Histórico', supervisorOnly: true, adminOnly: true },
 ];
 
 const ROLE_LABELS: Record<string, string> = {
@@ -30,7 +31,9 @@ const ROLE_LABELS: Record<string, string> = {
 export function DashboardHeader({ userName, role, regional, isSupervisor, canManage }: Props) {
   const pathname = usePathname();
   const showManager = canManage ?? isSupervisor;
-  const items = NAV_ITEMS.filter((item) => !item.supervisorOnly || showManager);
+  const items = NAV_ITEMS.filter(
+    (item) => (!item.supervisorOnly || showManager) && (!('adminOnly' in item) || role === 'ADMIN')
+  );
 
   return (
     <header className="sticky top-0 z-50 flex h-16 shrink-0 items-center gap-6 border-b border-line bg-canvas/85 px-6 backdrop-blur-md">
