@@ -14,7 +14,7 @@ import {
   visibleOrders,
   type StatusFilter,
 } from '@/lib/hubsoft/stages';
-import { describeOpenLoad, isUncounted, openLoadByKind, summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
+import { describeOpenLoad, isAwaitingConfirmation, isUncounted, openLoadByKind, summarizeLedger, type DayStatus, type LedgerEntryView, type TechnicianDayLedger } from '@/lib/hubsoft/dayLedger';
 
 function sortTechnicians(a: TechnicianWithCity, b: TechnicianWithCity) {
   if (a.order !== b.order) return a.order - b.order;
@@ -168,11 +168,12 @@ export function withHubsoftView(technician: TechnicianWithCity, showOptional: bo
   const orders = visibleOrders(source, showOptional);
   // Com o registro do ISP, os quadros FIELD/DELIVERY/… são a carga do dia
   // (fixa: só o que foi validado para ele); sem ele, a carga de agora.
-  const load = hubsoft.ledger
-    ? summarizeLedger(hubsoft.ledger, showOptional).load
-    : countDayLoad(source, showOptional);
+  const summary = hubsoft.ledger ? summarizeLedger(hubsoft.ledger, showOptional) : null;
+  const load = summary ? summary.load : countDayLoad(source, showOptional);
   return {
     ...technician,
+    provisionalLoad:
+      summary && hubsoft.ledger && isAwaitingConfirmation(hubsoft.ledger.status) ? summary.provisional : null,
     canField: true,
     canDelivery: true,
     canPickup: true,
@@ -191,10 +192,15 @@ export function withCellHubsoftLoad(cell: TechnicianCell, showOptional: boolean)
   if (cell.technicians.length < 2 || !cell.technicians.some((technician) => technician.hubsoft)) return cell;
   if (cell.technicians.some((technician) => technician.hubsoft?.ledger)) {
     const ledgerLoad = mergeLedgerLoad(cell, showOptional);
+    // Dupla: um atuando confirma os dois; senão a prévia junta as OS da dupla.
+    const cellLedger = getCellLedger(cell);
+    const provisionalLoad =
+      cellLedger && isAwaitingConfirmation(cellLedger.status) ? cellLedger.summary.provisional : null;
     return {
       ...cell,
       technicians: cell.technicians.map((technician) => ({
         ...technician,
+        provisionalLoad,
         osField: ledgerLoad.field,
         osDelivery: ledgerLoad.delivery,
         osPickup: ledgerLoad.pickup,

@@ -111,6 +111,19 @@ export interface DayLedgerSummary {
   /** OS de dias anteriores que passaram para este dia sem ele trabalhar nelas. */
   overdue: number;
   load: { field: number; delivery: number; pickup: number; door: number; corrective: number };
+  /** Sem confirmação: as OS abertas que ainda não fixaram (só para mostrar no card). */
+  provisional: { field: number; delivery: number; pickup: number; door: number; corrective: number };
+}
+
+/** Tem OS na carga, mas ainda não confirmou que está atuando. */
+export function isAwaitingConfirmation(status: DayStatus) {
+  return status === 'AGUARDANDO_CONFIRMACAO' || status === 'SEM_CONFIRMACAO';
+}
+
+/* OS aberta de técnico sem confirmação: não fixa na carga (não soma), mas
+   aparece no card como prévia, para ver a carga diminuir ao tirar OS dele. */
+export function isProvisionalEntry(entry: LedgerEntryView, status: DayStatus) {
+  return isAwaitingConfirmation(status) && entry.outcome === 'PENDENTE' && !isUncounted(entry);
 }
 
 /** A entrada soma na carga do dia do técnico. */
@@ -136,6 +149,7 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     enteredWaiting: 0,
     overdue: 0,
     load: { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 },
+    provisional: { field: 0, delivery: 0, pickup: 0, door: 0, corrective: 0 },
   };
   for (const entry of ledger.entries) {
     // Retirada/liberação de porta seguem nos quadros RETIRADA e LIB. PORTA
@@ -156,6 +170,14 @@ export function summarizeLedger(ledger: TechnicianDayLedger, showOptional: boole
     if (!countsForTechnician(entry, ledger.status)) {
       if (open && ledger.status === 'ATUANDO') summary.validating++;
       else if (open) summary.waiting++;
+      if (isProvisionalEntry(entry, ledger.status)) {
+        const target = summary.provisional;
+        if (kind === 'PICKUP') target.pickup++;
+        else if (kind === 'DOOR') target.door++;
+        else if (kind === 'DELIVERY') target.delivery++;
+        else if (kind === 'CORRECTIVE') target.corrective++;
+        else target.field++;
+      }
       continue;
     }
     if (kind === 'PICKUP') summary.load.pickup++;
@@ -191,7 +213,12 @@ export function entriesForView(
     const kind = classifyLoad(entry.type);
     const hidden = !showOptional && entry.category === 'OPTIONAL';
     if (hidden && kind !== 'PICKUP' && kind !== 'DOOR') return false;
-    if (isUncounted(entry) || !countsForTechnician(entry, ledger.status)) return false;
+    if (isUncounted(entry)) return false;
+    if (!countsForTechnician(entry, ledger.status)) {
+      // Sem confirmação: os quadros do card mostram a prévia; a lista acompanha.
+      const kindView = view !== 'PENDING' && view !== 'DONE' && view !== 'TRANSFERRED';
+      return kindView && kind === view && isProvisionalEntry(entry, ledger.status);
+    }
     if (view === 'PENDING') return !hidden && entry.outcome === 'PENDENTE';
     if (view === 'DONE') return !hidden && (entry.outcome === 'REALIZADA' || entry.outcome === 'NAO_REALIZADA');
     if (view === 'TRANSFERRED') return !hidden && entry.outcome === 'TRANSFERIDA';

@@ -440,6 +440,19 @@ export function TechnicianCard({
     osDoorRelease: 'DOOR',
   };
 
+  // Sem confirmação: os quadros mostram a prévia das OS abertas (não fixa na carga).
+  const provisional = technician.provisionalLoad ?? null;
+  const PROVISIONAL_KEY: Partial<Record<EditableField, keyof NonNullable<typeof provisional>>> = {
+    osField: 'field',
+    osDelivery: 'delivery',
+    osPickup: 'pickup',
+    osDoorRelease: 'door',
+  };
+  const shownValue = (key: EditableField, value: number) => {
+    const provisionalKey = PROVISIONAL_KEY[key];
+    return provisional && provisionalKey ? value + provisional[provisionalKey] : value;
+  };
+
   const osBlocks = [
     technician.canField
       ? {
@@ -613,7 +626,8 @@ export function TechnicianCard({
           <OSField
             key={block.key}
             label={block.label}
-            value={block.value}
+            value={shownValue(block.key, block.value)}
+            provisional={Boolean(provisional && PROVISIONAL_KEY[block.key])}
             readOnly={readOnly}
             isEditing={editingField === block.key}
             inputRef={editingField === block.key ? inputRef : undefined}
@@ -629,7 +643,8 @@ export function TechnicianCard({
           />
         ))}
         <CorrectiveField
-          value={technician.osCorrective ?? 0}
+          value={(technician.osCorrective ?? 0) + (provisional?.corrective ?? 0)}
+          provisional={Boolean(provisional)}
           onOpen={listsOrders ? () => toggleView('CORRECTIVE') : undefined}
           open={osView === 'CORRECTIVE'}
         />

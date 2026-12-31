@@ -42,6 +42,8 @@ export interface TechnicianWithCity {
   hasIrr?: boolean;
   hasClt?: boolean;
   hasTer?: boolean;
+  /** Sem confirmação: OS abertas que ainda não fixaram na carga (prévia no card; não soma). */
+  provisionalLoad?: { field: number; delivery: number; pickup: number; door: number; corrective: number } | null;
   /** OS do Hubsoft deste técnico no dia do quadro (null = técnico sem vínculo). */
   hubsoft?: TechnicianHubsoft | null;
   city: {

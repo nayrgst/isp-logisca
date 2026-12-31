@@ -158,6 +158,19 @@ export function TechnicianGroupCard({
   const canToggleSupport =
     Boolean(supportCity) && cell.technicians.every((technician) => technician.cityId !== supportCity?.id);
 
+  // Sem confirmação: os quadros mostram a prévia das OS abertas da dupla (não fixa na carga).
+  const provisional = representative?.provisionalLoad ?? null;
+  const PROVISIONAL_KEY: Partial<Record<EditableField, keyof NonNullable<typeof provisional>>> = {
+    osField: 'field',
+    osDelivery: 'delivery',
+    osPickup: 'pickup',
+    osDoorRelease: 'door',
+  };
+  const shownValue = (key: EditableField, value: number) => {
+    const provisionalKey = PROVISIONAL_KEY[key];
+    return provisional && provisionalKey ? value + provisional[provisionalKey] : value;
+  };
+
   const osBlocks = (
     [
       { key: 'osField', visual: 'field', enabled: operations.canField, value: resolvedOsField },
@@ -556,7 +569,8 @@ export function TechnicianGroupCard({
           <OSField
             key={block.key}
             label={OS_VISUALS[block.visual].label}
-            value={block.value}
+            value={shownValue(block.key, block.value)}
+            provisional={Boolean(provisional && PROVISIONAL_KEY[block.key])}
             readOnly={readOnly}
             isEditing={editingField === block.key}
             inputRef={editingField === block.key ? inputRef : undefined}
@@ -572,7 +586,8 @@ export function TechnicianGroupCard({
           />
         ))}
         <CorrectiveField
-          value={representative?.osCorrective ?? 0}
+          value={(representative?.osCorrective ?? 0) + (provisional?.corrective ?? 0)}
+          provisional={Boolean(provisional)}
           onOpen={cellHubsoft.linked ? () => toggleView('CORRECTIVE') : undefined}
           open={osView === 'CORRECTIVE'}
         />

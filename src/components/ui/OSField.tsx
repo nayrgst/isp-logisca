@@ -23,7 +23,11 @@ interface OSFieldProps {
   /** Quadro contado pelo Hubsoft: clicar mostra/esconde as OS dele no card. */
   onOpen?: () => void;
   open?: boolean;
+  /** Técnico sem confirmação: número de prévia (OS abertas que ainda não fixaram). */
+  provisional?: boolean;
 }
+
+const PROVISIONAL_TITLE = 'Técnico ainda sem confirmação: OS abertas na carga, ainda não fixadas';
 
 export function OSField({
   label,
@@ -40,8 +44,10 @@ export function OSField({
   autoCount = false,
   onOpen,
   open = false,
+  provisional = false,
 }: OSFieldProps) {
   const visual = OS_VISUALS[color];
+  const dashed = provisional ? 'border-dashed' : '';
 
   if (autoCount && onOpen) {
     return (
@@ -49,8 +55,8 @@ export function OSField({
         type="button"
         onClick={onOpen}
         aria-expanded={open}
-        title={open ? `Ocultar as OS de ${label}` : `Ver as OS de ${label}`}
-        className={`@container w-full cursor-pointer rounded-control border text-left ${visual.surface} ${visual.border} px-3 py-2 transition-[box-shadow,filter] duration-150 hover:brightness-125 ${
+        title={`${open ? `Ocultar as OS de ${label}` : `Ver as OS de ${label}`}${provisional ? ` · ${PROVISIONAL_TITLE}` : ''}`}
+        className={`@container w-full cursor-pointer rounded-control border ${dashed} text-left ${visual.surface} ${visual.border} px-3 py-2 transition-[box-shadow,filter] duration-150 hover:brightness-125 ${
           open ? 'ring-2 ring-current ' + visual.text : ''
         }`}
       >
@@ -76,7 +82,7 @@ export function OSField({
   return (
     // `@container`: em colunas estreitas (com barra de rolagem, ou o grid de 2
     // na dupla) o sufixo "OS" some em vez de quebrar linha ou encostar no "+".
-    <div className={`@container rounded-control border ${visual.surface} ${visual.border} px-3 py-2`}>
+    <div className={`@container rounded-control border ${dashed} ${visual.surface} ${visual.border} px-3 py-2`}>
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className={`h-1.5 w-1.5 rounded-full ${visual.solid}`} />
         <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
@@ -86,7 +92,7 @@ export function OSField({
       {autoCount ? (
         <div
           className="flex items-center justify-between gap-1"
-          title="Contado automaticamente pelas OS do Hubsoft do dia"
+          title={provisional ? PROVISIONAL_TITLE : 'Contado automaticamente pelas OS do Hubsoft do dia'}
         >
           <span className={`tabular text-lg font-bold ${visual.text}`}>
             <span key={value} className="inline-block animate-bump">
@@ -179,10 +185,12 @@ export function CorrectiveField({
   value,
   onOpen,
   open,
+  provisional,
 }: {
   value: number;
   onOpen?: () => void;
   open?: boolean;
+  provisional?: boolean;
 }) {
   const noop = () => {};
   return (
@@ -200,6 +208,7 @@ export function CorrectiveField({
       autoCount
       onOpen={onOpen}
       open={open}
+      provisional={provisional}
     />
   );
 }
