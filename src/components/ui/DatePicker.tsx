@@ -6,6 +6,11 @@ interface Props {
   value: string; // "YYYY-MM-DD"
   onChange: (dateKey: string) => void;
   todayDateKey?: string;
+  id?: string;
+  /** Dia mais cedo que pode ser escolhido ("YYYY-MM-DD"); os anteriores ficam apagados. */
+  min?: string;
+  /** Campo de formulário: ocupa a largura toda, com o mesmo tamanho dos outros campos. */
+  block?: boolean;
 }
 
 const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
@@ -40,7 +45,7 @@ function formatDisplay(value: string) {
   return `${String(parsed.day).padStart(2, '0')}/${String(parsed.monthIndex + 1).padStart(2, '0')}/${parsed.year}`;
 }
 
-export function DatePicker({ value, onChange, todayDateKey }: Props) {
+export function DatePicker({ value, onChange, todayDateKey, id, min, block = false }: Props) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -95,6 +100,9 @@ export function DatePicker({ value, onChange, todayDateKey }: Props) {
     setOpen(false);
   }
 
+  const isBeforeMin = (day: number) => Boolean(min) && toKey(view.year, view.monthIndex, day) < min!;
+  const prevMonthBlocked = Boolean(min) && toKey(view.year, view.monthIndex, 1) <= min!;
+
   function isSameDay(target: { year: number; monthIndex: number } & { day?: number }, day: number) {
     return target.year === view.year && target.monthIndex === view.monthIndex && target.day === day;
   }
@@ -102,11 +110,16 @@ export function DatePicker({ value, onChange, todayDateKey }: Props) {
   return (
     <div ref={containerRef} className="relative">
       <button
+        id={id}
         type="button"
         onClick={toggleOpen}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex items-center gap-2 rounded-control border border-line-strong bg-canvas px-3 py-2 text-sm text-ink transition-[border-color,transform] duration-150 hover:border-brand/60 focus:outline-none active:scale-[0.98]"
+        className={`flex items-center gap-2 border border-line-strong bg-canvas text-sm text-ink transition-[border-color,transform] duration-150 hover:border-brand/60 focus:outline-none ${
+          block
+            ? 'w-full rounded-card px-4 py-2.5 focus:ring-2 focus:ring-brand active:scale-[0.99]'
+            : 'rounded-control px-3 py-2 active:scale-[0.98]'
+        }`}
       >
         <svg className="h-4 w-4 text-brand-strong" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path
@@ -116,9 +129,9 @@ export function DatePicker({ value, onChange, todayDateKey }: Props) {
             d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
           />
         </svg>
-        {formatDisplay(value)}
+        <span className="tabular">{formatDisplay(value)}</span>
         <svg
-          className={`h-3.5 w-3.5 text-ink-subtle transition-transform duration-200 ease-out-quart ${open ? 'rotate-180' : ''}`}
+          className={`${block ? 'ml-auto ' : ''}h-3.5 w-3.5 text-ink-subtle transition-transform duration-200 ease-out-quart ${open ? 'rotate-180' : ''}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -137,8 +150,9 @@ export function DatePicker({ value, onChange, todayDateKey }: Props) {
             <button
               type="button"
               onClick={() => goToMonth(-1)}
+              disabled={prevMonthBlocked}
               aria-label="Mês anterior"
-              className="rounded-control p-1.5 text-ink-subtle transition-[color,background-color,transform] duration-150 hover:bg-surface-hover hover:text-ink active:scale-90"
+              className="rounded-control p-1.5 text-ink-subtle transition-[color,background-color,transform] duration-150 hover:bg-surface-hover hover:text-ink active:scale-90 disabled:pointer-events-none disabled:opacity-30"
             >
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -178,15 +192,19 @@ export function DatePicker({ value, onChange, todayDateKey }: Props) {
               const day = index + 1;
               const isSelected = selected ? isSameDay(selected, day) : false;
               const isToday = today ? isSameDay(today, day) : false;
+              const disabled = isBeforeMin(day);
 
               return (
                 <button
                   key={day}
                   type="button"
                   onClick={() => selectDay(day)}
+                  disabled={disabled}
                   aria-current={isSelected ? 'date' : undefined}
                   className={`tabular flex h-8 items-center justify-center rounded-control text-sm transition-[background-color,color,transform] duration-150 active:scale-90 ${
-                    isSelected
+                    disabled
+                      ? 'pointer-events-none text-ink-subtle opacity-30'
+                      : isSelected
                       ? 'bg-brand font-semibold text-white'
                       : isToday
                         ? 'border border-brand/60 text-brand-strong hover:bg-surface-hover'

@@ -2,11 +2,14 @@
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { DatePicker } from '@/components/ui/DatePicker';
 import { TimePicker } from '@/components/ui/TimePicker';
 import { Button } from '@/components/ui/Button';
 import {
   cancelTimeBlock,
   cancelUnblockRequest,
+  deleteFailedTimeBlock,
+  deleteFailedUnblockRequest,
   createTimeBlocks,
   getBlockLookupResult,
   getMyHubsoftAccount,
@@ -475,15 +478,15 @@ function BlockTab({
                 <label className={label} htmlFor="tb-start-date">
                   Data de início
                 </label>
-                <input
+                <DatePicker
                   id="tb-start-date"
-                  type="date"
-                  className={input}
+                  block
                   min={todayDateKey}
+                  todayDateKey={todayDateKey}
                   value={startDate}
-                  onChange={(event) => {
-                    setStartDate(event.target.value);
-                    if (endDate < event.target.value) setEndDate(event.target.value);
+                  onChange={(day) => {
+                    setStartDate(day);
+                    if (endDate < day) setEndDate(day);
                   }}
                 />
               </div>
@@ -497,13 +500,12 @@ function BlockTab({
                 <label className={label} htmlFor="tb-end-date">
                   Data de término
                 </label>
-                <input
+                <DatePicker
                   id="tb-end-date"
-                  type="date"
-                  className={input}
+                  block
                   min={startDate}
                   value={endDate}
-                  onChange={(event) => setEndDate(event.target.value)}
+                  onChange={setEndDate}
                 />
               </div>
               <div>
@@ -588,9 +590,22 @@ function BlockTab({
                         </Button>
                       )}
                       {block.status === 'ERRO' && (
-                        <Button size="xs" variant="outline" onClick={() => act(retryTimeBlock, block.id)}>
-                          Tentar de novo
-                        </Button>
+                        <span className="inline-flex gap-1">
+                          <Button size="xs" variant="outline" onClick={() => act(retryTimeBlock, block.id)}>
+                            Tentar de novo
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              if (window.confirm(`Apagar da lista o pedido com erro de ${block.technicianName}?`)) {
+                                act(deleteFailedTimeBlock, block.id);
+                              }
+                            }}
+                          >
+                            Apagar
+                          </Button>
+                        </span>
                       )}
                       {block.canUnblock && (
                         <Button
@@ -827,9 +842,22 @@ function UnblockTab({
                         </Button>
                       )}
                       {row.status === 'ERRO' && (
-                        <Button size="xs" variant="outline" onClick={() => act(retryUnblockRequest, row.id)}>
-                          Tentar de novo
-                        </Button>
+                        <span className="inline-flex gap-1">
+                          <Button size="xs" variant="outline" onClick={() => act(retryUnblockRequest, row.id)}>
+                            Tentar de novo
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              if (window.confirm(`Apagar da lista o desbloqueio com erro de ${row.technicianName}?`)) {
+                                act(deleteFailedUnblockRequest, row.id);
+                              }
+                            }}
+                          >
+                            Apagar
+                          </Button>
+                        </span>
                       )}
                     </td>
                   </tr>

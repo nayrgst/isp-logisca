@@ -227,6 +227,17 @@ export async function retryTimeBlock(id: string) {
   return listTimeBlocks(scope);
 }
 
+/** Apaga da lista um pedido de bloqueio que deu erro (fica registrado no histórico). */
+export async function deleteFailedTimeBlock(id: string) {
+  const user = await currentUser();
+  const scope = getRegionalScope(user);
+  const block = await prisma.hubsoftTimeBlock.findFirst({ where: { id, status: 'ERRO', ...regionalWhere(scope) } });
+  if (!block) throw new Error('O pedido mudou de situação. Atualize a lista.');
+  await auditBlock(user, id, 'BLOQUEIO_APAGADO', 'Apagou o pedido de bloqueio de carga que deu erro', await deviceHubsoftEmail(user));
+  await prisma.hubsoftTimeBlock.deleteMany({ where: { id, status: 'ERRO' } });
+  return listTimeBlocks(scope);
+}
+
 export async function getUnblocks(): Promise<UnblockView[]> {
   const user = await currentUser();
   await requireConnectedAccount(user);
@@ -427,6 +438,17 @@ export async function cancelUnblockRequest(id: string): Promise<UnblockView[]> {
     data: { status: 'CONCLUIDO', unblockedById: null, unblockedByName: null, unblockRequestedAt: null },
   });
   await auditUnblock(user, row, 'DESBLOQUEIO_CANCELADO', 'Cancelou o pedido de desbloqueio', await deviceHubsoftEmail(user));
+  return listUnblocks(scope);
+}
+
+/** Apaga da lista um desbloqueio que deu erro (fica registrado no histórico). */
+export async function deleteFailedUnblockRequest(id: string): Promise<UnblockView[]> {
+  const user = await currentUser();
+  const scope = getRegionalScope(user);
+  const row = await prisma.hubsoftUnblockRequest.findFirst({ where: { id, status: 'ERRO', ...regionalWhere(scope) } });
+  if (!row) throw new Error('O pedido mudou de situação. Atualize a lista.');
+  await auditUnblock(user, row, 'DESBLOQUEIO_APAGADO', 'Apagou o pedido de desbloqueio que deu erro', await deviceHubsoftEmail(user));
+  await prisma.hubsoftUnblockRequest.deleteMany({ where: { id, status: 'ERRO' } });
   return listUnblocks(scope);
 }
 
