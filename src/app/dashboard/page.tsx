@@ -171,7 +171,18 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     const plan = shouldUsePlan ? planLookup.get(technician.id) : undefined;
     // Com plano, o plano manda — inclusive "sem dupla" (null). Sem plano, vale o
     // estado inicial do dia: o cadastro, ou todos em Ausente no domingo.
-    const dayState = plan ?? getUnplannedDayState(technician, selectedDate);
+    const plannedState = plan ?? getUnplannedDayState(technician, selectedDate);
+    // Marcado como ausente, mas o Hubsoft mostra que mexeu em OS no dia: volta
+    // sozinho para a cidade do cadastro (ausência marcada por engano).
+    const workedWhileAbsent =
+      plannedState.onLeave &&
+      selectedDate <= todayDate &&
+      technician.hubsoftId !== null &&
+      dayLedger.activeOnDay.has(technician.hubsoftId) &&
+      Boolean(technician.cityId && cityLookup.has(technician.cityId));
+    const dayState = workedWhileAbsent
+      ? { ...plannedState, onLeave: false, cityId: technician.cityId, supportCityId: null, sharedCellId: null }
+      : plannedState;
     // Cidade que não existe mais (apagada) deixaria o técnico fora de todas as
     // colunas; nesse caso ele aparece nos ausentes para poder ser realocado.
     const infraCityId = technician.hasInfra ? infraCityByRegional.get(technician.regional) : undefined;
@@ -203,11 +214,11 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         technician.hubsoftId !== null
           ? {
               ...buildTechnicianHubsoft(hubsoftByTechnician.get(technician.hubsoftId)),
-              ledger: buildLedger(technician.hubsoftId, resolvedOnLeave, Boolean(plan?.pinned) && !resolvedOnLeave),
+              ledger: buildLedger(technician.hubsoftId, resolvedOnLeave, Boolean(plan?.pinned) && !resolvedOnLeave && !workedWhileAbsent),
             }
           : null,
       order: plan?.order ?? technician.order,
-      pinned: plan?.pinned ?? false,
+      pinned: workedWhileAbsent ? false : (plan?.pinned ?? false),
       sharedCellId: dayState.sharedCellId,
       city:
         resolvedOnLeave || !resolvedCityId
