@@ -167,7 +167,8 @@ def preencher_hora(campo, hora):
     campo.focus()
     campo.fill("")
     # A máscara do Hubsoft é HH:mm:ss (6 dígitos); com 4 o campo fica vazio.
-    campo.type(hora.replace(":", "") + "00", delay=40)
+    digitos = hora.replace(":", "")
+    campo.type(digitos if len(digitos) == 6 else digitos + "00", delay=40)
     campo.press("Tab")
 
 

@@ -384,7 +384,7 @@ model HubsoftTimeBlock {
   regional            String
   description         String
   startDate           String // YYYY-MM-DD
-  startTime           String // HH:mm
+  startTime           String // HH:mm ou HH:mm:ss
   endDate             String
   endTime             String
   status              String    @default("PENDENTE") // PENDENTE | EXECUTANDO | CONCLUIDO | ERRO | CANCELADO | DESBLOQUEIO_PENDENTE | DESBLOQUEANDO | DESBLOQUEADO | ERRO_DESBLOQUEIO

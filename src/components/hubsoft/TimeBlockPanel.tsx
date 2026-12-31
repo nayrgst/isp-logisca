@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { TimePicker } from '@/components/ui/TimePicker';
 import { Button } from '@/components/ui/Button';
 import {
   cancelTimeBlock,
@@ -400,9 +401,9 @@ function BlockTab({
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState(todayDateKey);
-  const [startTime, setStartTime] = useState('08:00');
+  const [startTime, setStartTime] = useState('08:00:00');
   const [endDate, setEndDate] = useState(todayDateKey);
-  const [endTime, setEndTime] = useState('18:00');
+  const [endTime, setEndTime] = useState('18:00:00');
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [pending, startTransition] = useTransition();
   const byId = useMemo(() => new Map(technicians.map((technician) => [technician.hubsoftId, technician])), [technicians]);
@@ -490,13 +491,7 @@ function BlockTab({
                 <label className={label} htmlFor="tb-start-time">
                   Hora de início
                 </label>
-                <input
-                  id="tb-start-time"
-                  type="time"
-                  className={input}
-                  value={startTime}
-                  onChange={(event) => setStartTime(event.target.value)}
-                />
+                <TimePicker id="tb-start-time" value={startTime} onChange={setStartTime} />
               </div>
               <div>
                 <label className={label} htmlFor="tb-end-date">
@@ -515,13 +510,7 @@ function BlockTab({
                 <label className={label} htmlFor="tb-end-time">
                   Hora de término
                 </label>
-                <input
-                  id="tb-end-time"
-                  type="time"
-                  className={input}
-                  value={endTime}
-                  onChange={(event) => setEndTime(event.target.value)}
-                />
+                <TimePicker id="tb-end-time" value={endTime} onChange={setEndTime} />
               </div>
             </div>
 
