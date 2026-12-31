@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { isInfraCityName } from '@/lib/infra';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
 import type {
   BlockLookupView,
@@ -47,10 +48,16 @@ export async function listTimeBlocks(scope: RegionalScope): Promise<TimeBlockVie
 export async function listTimeBlockTechnicians(scope: RegionalScope): Promise<TimeBlockTechnician[]> {
   const rows = await prisma.technician.findMany({
     where: { hubsoftId: { not: null }, ...regionalWhere(scope) },
-    select: { hubsoftId: true, name: true, regional: true, city: { select: { name: true } } },
+    select: { hubsoftId: true, name: true, hubsoftName: true, hasInfra: true, regional: true, city: { select: { name: true } } },
     orderBy: { name: 'asc' },
   });
-  return rows.map((row) => ({
+  // Técnicos e contas da infra ficam fora: a carga deles não é bloqueada por aqui.
+  const isInfra = (row: (typeof rows)[number]) =>
+    row.hasInfra ||
+    /\bINF(RA)?\b/i.test(row.hubsoftName ?? row.name) ||
+    /^\s*INFRA/i.test(row.name) ||
+    isInfraCityName(row.city?.name);
+  return rows.filter((row) => !isInfra(row)).map((row) => ({
     hubsoftId: row.hubsoftId as number,
     name: row.name,
     regional: row.regional,
