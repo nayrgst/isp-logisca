@@ -78,6 +78,8 @@ export interface LedgerEntryView {
   overdue: boolean;
   /** Dia agendado no Hubsoft (YYYY-MM-DD). */
   scheduledDay: string | null;
+  /** Agendada no Hubsoft para antes deste dia (ainda com ele). */
+  fromPastDay?: boolean;
   closureReason: string | null;
 }
 
@@ -121,9 +123,13 @@ export function isAwaitingConfirmation(status: DayStatus) {
 }
 
 /* OS aberta de técnico sem confirmação: não fixa na carga (não soma), mas
-   aparece no card como prévia, para ver a carga diminuir ao tirar OS dele. */
+   aparece no card como prévia, para ver a carga diminuir ao tirar OS dele.
+   As que vieram de dias anteriores (ex.: liberação de porta agendada para 28/12
+   ainda com ele) ficam fora: não são a carga deste dia. */
 export function isProvisionalEntry(entry: LedgerEntryView, status: DayStatus) {
-  return isAwaitingConfirmation(status) && entry.outcome === 'PENDENTE' && !isUncounted(entry);
+  return (
+    isAwaitingConfirmation(status) && entry.outcome === 'PENDENTE' && !isUncounted(entry) && !entry.fromPastDay
+  );
 }
 
 /** A entrada soma na carga do dia do técnico. */
@@ -350,6 +356,7 @@ export function toEntryView(
     enteredWaiting,
     overdue: isCarriedOverdue(row, selectedDate),
     scheduledDay: row.scheduledDateKey ?? null,
+    fromPastDay: Boolean(row.scheduledDateKey && row.scheduledDateKey < selectedDate),
     closureReason: row.closureReason,
   };
 }
