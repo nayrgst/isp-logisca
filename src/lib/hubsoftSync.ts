@@ -30,7 +30,7 @@ import { ACTIVE_STAGES, classifyLoad, isNotDoneClosure } from '@/lib/hubsoft/sta
 import { getTodayDateKey } from '@/lib/schedule';
 import { syncLoadLedger, type LedgerOrder } from '@/lib/hubsoft/loadLedger';
 import { regionalWhere, type RegionalScope } from '@/lib/access';
-import { regionalForColumnName, splitCityLabel } from '@/lib/hubsoft/locations';
+import { regionalForColumnName, SERRA_DOURADA_COLUMN, splitCityLabel } from '@/lib/hubsoft/locations';
 
 const STATE_ID = 'hubsoft';
 const DEFAULT_INTERVAL_SECONDS = 600;
@@ -179,6 +179,7 @@ async function syncTechnicians(
       hasInfra: true, hasIrr: true, hasClt: true, hasTer: true, source: true, cityId: true,
       placedManuallyAt: true },
   });
+  await ensureSerraDouradaCity();
   // Técnico de infra vai sempre para o card INFRA da regional dele.
   const infraCityByRegional = await ensureInfraCities(
     Array.from(statsById.values())
@@ -453,6 +454,15 @@ function columnRegional(info: ColumnInfo | undefined) {
 
 /** Card INFRA de cada regional (cria o que faltar). Fica fora das chaves de
     coluna: tem um por regional, com o mesmo nome. */
+/** Coluna da escala de Serra Dourada (DF03): a supervisão escala técnicos
+    nela como apoio. Existe sempre, mesmo sem OS (some do quadro se vazia). */
+async function ensureSerraDouradaCity() {
+  await prisma.city.createMany({
+    data: [{ name: SERRA_DOURADA_COLUMN, regional: 'DF03', source: 'MANUAL', order: 900 }],
+    skipDuplicates: true,
+  });
+}
+
 async function ensureInfraCities(regionals: string[]) {
   const wanted = Array.from(new Set(regionals));
   if (wanted.length === 0) return new Map<string, string>();

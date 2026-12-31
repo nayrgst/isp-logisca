@@ -292,7 +292,7 @@ export function TechnicianGroupCard({
   }
 
   function handleSupportToggle() {
-    if (!supportCity || !representative || supportRestrictionReason) return;
+    if (!supportCity || !representative || (supportRestrictionReason && !isSupportActive)) return;
 
     startTransition(async () => {
       try {
@@ -680,12 +680,12 @@ export function TechnicianGroupCard({
         )}
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {supportCity && canToggleSupport && (
+          {supportCity && canToggleSupport && (isSupportActive || !supportRestrictionReason) && (
             <ChipButton
               tone="support"
               active={isSupportActive}
               onClick={handleSupportToggle}
-              disabled={Boolean(supportRestrictionReason) || isAbsent || readOnly}
+              disabled={(Boolean(supportRestrictionReason) && !isSupportActive) || isAbsent || readOnly}
               title={
                 supportRestrictionReason ??
                 (isSupportActive

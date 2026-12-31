@@ -377,7 +377,7 @@ export function TechnicianCard({
   }
 
   function handleSupportToggle() {
-    if (!supportCity || !canToggleSupport || supportRestrictionReason) return;
+    if (!supportCity || !canToggleSupport || (supportRestrictionReason && !isSupportActive)) return;
 
     startTransition(async () => {
       try {
@@ -823,12 +823,13 @@ export function TechnicianCard({
         )}
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
-        {!embedded && supportCity && canToggleSupport && (
+        {/* Só quem pode entrar na escala vê o botão (os outros não precisam dele). */}
+        {!embedded && supportCity && canToggleSupport && (isSupportActive || !supportRestrictionReason) && (
           <ChipButton
             tone="support"
             active={isSupportActive}
             onClick={handleSupportToggle}
-            disabled={Boolean(supportRestrictionReason) || technician.onLeave || readOnly}
+            disabled={(Boolean(supportRestrictionReason) && !isSupportActive) || technician.onLeave || readOnly}
             title={
               supportRestrictionReason ??
               (isSupportActive ? `Remover apoio (${supportCity.name})` : `Escalar para ${supportCity.name}`)
