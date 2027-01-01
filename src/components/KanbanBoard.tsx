@@ -119,6 +119,17 @@ interface Props {
 
 const STATUS_VALUES = new Set(STATUS_FILTER_OPTIONS.map((option) => option.value));
 
+/* Técnicos atuando no dia: nas cidades (fora de Ausente, INFRA e do card
+   "sem OS na carga"), não ausentes e sem infra. */
+function countActingTechnicians(
+  entries: ReadonlyArray<{ city: { isVirtual?: boolean; name: string }; cells: TechnicianCell[] }>
+) {
+  return entries
+    .filter(({ city }) => !city.isVirtual && !isInfraCityName(city.name))
+    .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians))
+    .filter((technician) => !technician.onLeave && !getTechnicianProfile(technician).hasInfra).length;
+}
+
 /** O card com os técnicos marcados como fixos (saem de "Sem OS na carga"). */
 function pinCell(cell: TechnicianCell): TechnicianCell {
   return { ...cell, technicians: cell.technicians.map((technician) => ({ ...technician, pinned: true })) };
@@ -447,15 +458,17 @@ export function KanbanBoard({
     ]
   );
 
-  // Contagem de cada chip de perfil, na regional/UF atual (antes do próprio filtro).
+  // Contagem de cada chip de perfil, na regional/UF atual (antes do próprio
+  // filtro): só quem está atuando no dia (sem ausentes e sem os "sem OS na carga").
   const profileCounts = useMemo(() => {
     const scoped = cityEntries
-      .filter(
-        ({ city }) =>
-          isSupervisor ||
-          isRegionalShown(city.regional)
+      .filter(({ city }) => (isSupervisor || isRegionalShown(city.regional)) && !city.isVirtual)
+      .flatMap(({ city, cells }) =>
+        (isInfraCityName(city.name) ? cells : cells.filter((cell) => !isParkedHubsoftCell(cell))).flatMap(
+          (cell) => cell.technicians
+        )
       )
-      .flatMap(({ cells }) => cells.flatMap((cell) => cell.technicians));
+      .filter((technician) => !technician.onLeave && !isRegionalDesk(technician.name));
     const counts = { all: scoped.length, infra: 0, irr: 0, anq: 0, clt: 0, ter: 0 };
     for (const technician of scoped) {
       const profile = getTechnicianProfile(technician);
@@ -505,13 +518,13 @@ export function KanbanBoard({
 
     return {
       totalOS,
-      totalTechs: visibleTechnicians.length,
+      totalTechs: countActingTechnicians(visibleCityEntries),
       onLeave: visibleTechnicians.filter((technician) => technician.onLeave).length,
       // Resumo do dia: sem as OS que ficaram de dias anteriores (contadas à parte).
       hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).day))),
       hasHubsoft: visibleTechnicians.some((technician) => technician.hubsoft),
     };
-  }, [visiblePrimaryCells, visibleTechnicians]);
+  }, [visibleCityEntries, visiblePrimaryCells, visibleTechnicians]);
 
   // OS do resumo do topo com o técnico e onde o card dele está (para achar a OS
   // ao clicar num número): cidade, Ausente ou as seções do card Ausente.
@@ -1546,7 +1559,7 @@ export function KanbanBoard({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-canvas px-6 py-2 text-sm">
         <span className="text-ink-subtle">
-          <span className="tabular font-semibold text-ink">{stats.totalTechs}</span> técnicos
+          <span className="tabular font-semibold text-ink">{stats.totalTechs}</span> técnicos atuando
         </span>
         <span className="text-ink-subtle">
           <span className="tabular font-semibold text-ink">{stats.totalOS}</span> OS total
@@ -1622,11 +1635,7 @@ export function KanbanBoard({
                       <span className="text-xl font-bold tracking-wide text-ink">{regional}</span>
                       <span className="text-xs text-ink-subtle">
                         {entries.filter(({ city }) => !city.isVirtual).length} cidades ·{' '}
-                        {entries.reduce(
-                          (total, { cells }) => total + cells.reduce((sum, cell) => sum + cell.technicians.length, 0),
-                          0
-                        )}{' '}
-                        técnicos
+                        {countActingTechnicians(entries)} técnicos atuando
                       </span>
                     </h2>
                     {/* Cidades na horizontal, como no quadro de uma regional; as
