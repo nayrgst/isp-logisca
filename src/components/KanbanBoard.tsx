@@ -519,7 +519,12 @@ export function KanbanBoard({
     return {
       totalOS,
       totalTechs: countActingTechnicians(visibleCityEntries),
-      onLeave: visibleTechnicians.filter((technician) => technician.onLeave).length,
+      // Ausentes do dia, sem infra (mesma regra dos "técnicos atuando").
+      onLeave: new Set(
+        visibleTechnicians
+          .filter((technician) => technician.onLeave && !getTechnicianProfile(technician).hasInfra)
+          .map((technician) => technician.id)
+      ).size,
       // Resumo do dia: sem as OS que ficaram de dias anteriores (contadas à parte).
       hubsoft: countOrders(mergeOrders(visibleTechnicians.map((technician) => splitDayOrders(technician).day))),
       hasHubsoft: visibleTechnicians.some((technician) => technician.hubsoft),
