@@ -705,8 +705,9 @@ async function syncOrders(
       district: order.district,
       address: order.address,
       reference: order.reference,
-      latitude: order.latitude,
-      longitude: order.longitude,
+      // Localização do cliente não é guardada (segurança).
+      latitude: null,
+      longitude: null,
       clientCode: order.clientCode,
       clientName: order.clientName,
       shift: order.shift,

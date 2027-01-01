@@ -74,7 +74,6 @@ export interface HubsoftOrderView {
   startedAt: string | null;
   finishedAt: string | null;
   closureReason: string | null;
-  mapsQuery: string | null;
   /** Sem técnico no Hubsoft agora: conta para o último que esteve com ela. */
   fromLastTechnician: boolean;
   /** FIELD, DELIVERY ou OPTIONAL (retiradas/entregas/rede neutra/lacre). */

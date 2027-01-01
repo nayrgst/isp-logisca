@@ -13,26 +13,19 @@ export type OrderRow = Pick<
   HubsoftOrder,
   | 'id' | 'number' | 'stage' | 'typeDescription' | 'clientCode' | 'clientName' | 'address'
   | 'cityName' | 'uf' | 'reference' | 'shift' | 'scheduledAt' | 'startedAt' | 'finishedAt'
-  | 'closureReason' | 'latitude' | 'longitude' | 'technicianHubsoftIds' | 'assignedHubsoftIds' | 'regional'
+  | 'closureReason' | 'technicianHubsoftIds' | 'assignedHubsoftIds' | 'regional'
   | 'scheduledDateKey'
 >;
 
 export const ORDER_SELECT = {
   id: true, number: true, stage: true, typeDescription: true, clientCode: true, clientName: true,
   address: true, cityName: true, uf: true, reference: true, shift: true, scheduledAt: true,
-  startedAt: true, finishedAt: true, closureReason: true, latitude: true, longitude: true,
+  startedAt: true, finishedAt: true, closureReason: true,
   technicianHubsoftIds: true, assignedHubsoftIds: true, regional: true, scheduledDateKey: true,
 } satisfies Prisma.HubsoftOrderSelect;
 
 export function toOrderView(order: OrderRow): HubsoftOrderView {
   const iso = (date: Date | null) => (date ? date.toISOString() : null);
-  const mapsQuery =
-    order.latitude !== null && order.longitude !== null
-      ? `${order.latitude},${order.longitude}`
-      : order.address
-        ? [order.address, order.uf === 'DF' ? 'Brasília/DF' : null].filter(Boolean).join(', ')
-        : null;
-
   return {
     id: order.id,
     number: order.number,
@@ -48,7 +41,6 @@ export function toOrderView(order: OrderRow): HubsoftOrderView {
     startedAt: iso(order.startedAt),
     finishedAt: iso(order.finishedAt),
     closureReason: order.closureReason,
-    mapsQuery,
     fromLastTechnician: order.technicianHubsoftIds.length === 0 && order.assignedHubsoftIds.length > 0,
     category: classifyOrderType(order.typeDescription),
     scheduledDay: order.scheduledDateKey,

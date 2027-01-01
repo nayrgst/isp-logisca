@@ -36,7 +36,7 @@ interface Props {
 }
 
 /* Uma OS do Hubsoft no card: situação, endereço, horário. Clicar abre os
-   detalhes (número com copiar, cliente, tipo, turno, Google Maps). */
+   detalhes (número com copiar, cliente, tipo, turno). */
 export function HubsoftOrderRow({ order, now, action, footer }: Props) {
   const [open, setOpen] = useState(false);
   const { showToast } = useToast();
@@ -198,16 +198,6 @@ export function HubsoftOrderRow({ order, now, action, footer }: Props) {
             <p className="text-absent">
               O Hubsoft tirou o técnico ao reagendar; conta para o último que estava com a OS.
             </p>
-          )}
-          {order.mapsQuery && (
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.mapsQuery)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-brand-strong hover:underline"
-            >
-              Abrir no Google Maps ↗
-            </a>
           )}
           {action && (
             <div className="pt-1">

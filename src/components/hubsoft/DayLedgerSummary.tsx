@@ -56,7 +56,6 @@ export function orderFromEntry(entry: LedgerEntryView, live: HubsoftOrderView | 
     startedAt: null,
     finishedAt: stage === 'FINALIZADA' ? entry.outcomeAt : null,
     closureReason: entry.closureReason,
-    mapsQuery: null,
     fromLastTechnician: false,
     category: entry.category,
   };
